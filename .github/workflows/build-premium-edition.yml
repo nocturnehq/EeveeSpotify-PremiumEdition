@@ -63,6 +63,9 @@ jobs:
             Sources/EeveeSpotify/Extras/SpotifyShortcutRoutes.swift \
             Tests/SpotifyNavigation/main.swift -o "$RUNNER_TEMP/navigation-regressions"
           "$RUNNER_TEMP/navigation-regressions"
+          swiftc Sources/EeveeSpotify/Extras/HomeMoment.swift \
+            Tests/HomeMoment/main.swift -o "$RUNNER_TEMP/home-moment"
+          "$RUNNER_TEMP/home-moment"
 
       - name: Install build tools
         run: |

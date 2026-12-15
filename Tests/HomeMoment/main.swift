@@ -1,0 +1,16 @@
+import Foundation
+
+func check(_ condition: @autoclosure () -> Bool, _ message: String) { precondition(condition(), message) }
+
+check(HomeMoment(hour: 4).kind == .night, "4 am is still night")
+check(HomeMoment(hour: 5).kind == .morning, "morning starts at 5")
+check(HomeMoment(hour: 12).kind == .afternoon, "afternoon starts at noon")
+check(HomeMoment(hour: 17).kind == .evening, "evening starts at 5 pm")
+check(HomeMoment(hour: 22).kind == .night, "night starts at 10 pm")
+check(HomeMoment(hour: 23).greeting == "Good night", "greeting follows the kind")
+check(HomeMoment.duration(59) == nil, "under a minute shows nothing")
+check(HomeMoment.duration(60) == "1 min", "one minute")
+check(HomeMoment.duration(3600 + 12 * 60) == "1 h 12 min", "hours and minutes")
+check(HomeMoment.subline(date: "Monday", listened: 0) == "Monday", "no listening, date only")
+check(HomeMoment.subline(date: "Monday", listened: 600) == "Monday · 10 min today", "listening time is appended")
+print("Home moment checks passed")

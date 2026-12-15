@@ -226,11 +226,73 @@ private enum Accent {
     }
 }
 
+// MARK: - Aura
+
+// A soft glow in the playing artwork's colour behind the whole header, reaching up under
+// Spotify's pill bar so the top of Home takes on the song's mood. Never takes touches.
+private final class HomeAura: UIView {
+    static let overhang: CGFloat = 160
+    override class var layerClass: AnyClass { CAGradientLayer.self }
+    private var gradient: CAGradientLayer { layer as! CAGradientLayer }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        gradient.startPoint = CGPoint(x: 0.5, y: 0)
+        gradient.endPoint = CGPoint(x: 0.5, y: 1)
+        gradient.locations = [0, 0.45, 1]
+        gradient.colors = Self.colors(nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    static func colors(_ color: UIColor?) -> [CGColor] {
+        let base = color ?? Style.green
+        return [base.withAlphaComponent(color == nil ? 0.10 : 0.30).cgColor,
+                base.withAlphaComponent(color == nil ? 0.04 : 0.12).cgColor,
+                UIColor.clear.cgColor]
+    }
+
+    func setColor(_ color: UIColor?) {
+        let colors = Self.colors(color)
+        guard !Style.reduceMotion else { gradient.colors = colors; return }
+        let fade = CABasicAnimation(keyPath: "colors")
+        fade.fromValue = gradient.colors
+        fade.toValue = colors
+        fade.duration = 0.9
+        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        gradient.colors = colors
+        gradient.add(fade, forKey: "colors")
+    }
+}
+
+extension UIColor {
+    fileprivate func lighter(_ amount: CGFloat) -> UIColor {
+        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        guard getHue(&h, saturation: &s, brightness: &b, alpha: &a) else { return self }
+        return UIColor(hue: h, saturation: max(0, s - amount * 0.4), brightness: min(1, b + amount), alpha: a)
+    }
+}
+
+private extension HomeMoment {
+    var tint: UIColor {
+        switch kind {
+        case .morning: return UIColor(red: 1, green: 0.78, blue: 0.35, alpha: 1)
+        case .afternoon: return UIColor(red: 1, green: 0.85, blue: 0.3, alpha: 1)
+        case .evening: return UIColor(red: 1, green: 0.55, blue: 0.4, alpha: 1)
+        case .night: return UIColor(red: 0.65, green: 0.7, blue: 1, alpha: 1)
+        }
+    }
+}
+
 // MARK: - Header
 
 final class EeveeHomeHeader: UIView {
     var onHeightChange: (() -> Void)?
 
+    private let aura = HomeAura()
+    private let greetingSymbol = UIImageView()
     private let greeting = UILabel()
     private let sublineIcon = UIImageView()
     private let subline = UILabel()
@@ -266,6 +328,7 @@ final class EeveeHomeHeader: UIView {
         clipsToBounds = false
         overrideUserInterfaceStyle = .dark
         Haptics.enabled = options.homeHaptics
+        addSubview(aura)
 
         greeting.textColor = Style.primary
         greeting.adjustsFontSizeToFitWidth = true
@@ -274,9 +337,12 @@ final class EeveeHomeHeader: UIView {
         subline.textColor = Style.secondary
         sublineIcon.contentMode = .center
         sublineIcon.tintColor = Style.green
-        [greeting, sublineIcon, subline].forEach(addSubview)
+        greetingSymbol.contentMode = .center
+        greetingSymbol.isAccessibilityElement = false
+        [greetingSymbol, greeting, sublineIcon, subline].forEach(addSubview)
 
         hero.onPin = { [weak self] in self?.togglePin() }
+        hero.onAccent = { [weak self] color in self?.aura.setColor(color) }
         addSubview(hero)
 
         tiles = HomeTile.Kind.allCases.map { kind in
@@ -360,7 +426,7 @@ final class EeveeHomeHeader: UIView {
 
     private func views(of section: HomeSection) -> [UIView] {
         switch section {
-        case .greeting: return [greeting, sublineIcon, subline]
+        case .greeting: return [greetingSymbol, greeting, sublineIcon, subline]
         case .nowPlaying: return [hero]
         case .shortcuts: return tiles
         case .recents: return [recentsHeader, recentsScroll]
@@ -401,6 +467,8 @@ final class EeveeHomeHeader: UIView {
         let m = Style.margin
         let w = bounds.width - m * 2
         let shown = sections
+        aura.frame = CGRect(x: 0, y: -HomeAura.overhang, width: bounds.width, height: bounds.height + HomeAura.overhang)
+        sendSubviewToBack(aura)
         for section in HomeSection.allCases where !shown.contains(section) {
             views(of: section).forEach { $0.isHidden = true }
         }
@@ -427,7 +495,9 @@ final class EeveeHomeHeader: UIView {
     private func layoutGreeting(y: CGFloat, width w: CGFloat) {
         let m = Style.margin
         let titleHeight = ceil(greeting.font.lineHeight)
-        Style.place(greeting, CGRect(x: m, y: y, width: w, height: titleHeight))
+        let symbolWidth = ceil(greeting.font.pointSize * 1.05)
+        Style.place(greetingSymbol, CGRect(x: m, y: y, width: symbolWidth, height: titleHeight))
+        Style.place(greeting, CGRect(x: m + symbolWidth + 8, y: y, width: w - symbolWidth - 8, height: titleHeight))
         let lineY = y + titleHeight + 2
         let lineHeight = ceil(subline.font.lineHeight)
         sublineIcon.isHidden = !offline
@@ -536,6 +606,9 @@ final class EeveeHomeHeader: UIView {
 
     private func applyFonts() {
         greeting.font = Style.font(.largeTitle, 32, .heavy, rounded: true, max: 44)
+        let moment = HomeMoment(hour: Calendar.current.component(.hour, from: Date()))
+        greetingSymbol.image = Style.symbol(moment.symbol, greeting.font.pointSize * 0.72, .semibold)
+        greetingSymbol.tintColor = moment.tint
         subline.font = Style.font(.subheadline, 14, .semibold, max: 19)
         sublineIcon.image = Style.symbol("wifi.slash", subline.font.pointSize * 0.85)
     }
@@ -547,15 +620,14 @@ final class EeveeHomeHeader: UIView {
         ticks += 1
         if options.homeGreeting {
             let hour = Calendar.current.component(.hour, from: Date())
-            let text: String
-            switch hour {
-            case 5..<12: text = "Good morning"
-            case 12..<17: text = "Good afternoon"
-            case 17..<22: text = "Good evening"
-            default: text = "Good night"
+            let moment = HomeMoment(hour: hour)
+            if greeting.text != moment.greeting {
+                greeting.text = moment.greeting
+                greetingSymbol.image = Style.symbol(moment.symbol, greeting.font.pointSize * 0.72, .semibold)
+                greetingSymbol.tintColor = moment.tint
             }
-            if greeting.text != text { greeting.text = text }
-            let line = offline ? "Offline · your downloads are ready" : Self.dateFormatter.string(from: Date())
+            let line = offline ? "Offline · your downloads are ready"
+                : HomeMoment.subline(date: Self.dateFormatter.string(from: Date()), listened: ListeningLog.summary.today)
             if subline.text != line { subline.text = line }
             if sublineIcon.isHidden == offline { setNeedsLayout() }
         }
@@ -972,6 +1044,7 @@ private final class HeroContentView: UIView {
 
 private final class HeroCard: UIControl {
     var onPin: (() -> Void)?
+    var onAccent: ((UIColor?) -> Void)?
     var actionsEnabled = true {
         didSet { isContextMenuInteractionEnabled = actionsEnabled }
     }
@@ -1290,6 +1363,7 @@ private final class HeroCard: UIControl {
     }
 
     private func applyAccent(_ color: UIColor?) {
+        onAccent?(color)
         let color = color ?? Style.green
         let strong = tintsFromArtwork && artworkAccent != nil
         let colors = [color.withAlphaComponent(strong ? 0.42 : 0.22).cgColor,
@@ -1469,6 +1543,7 @@ private final class HomeTile: UIControl {
     private let glass = makeGlass(radius: 20)
     private let highlight = UIView()
     private let iconWell = UIView()
+    private let wellGradient = CAGradientLayer()
     private let icon = UIImageView()
     private let label = UILabel()
     private let detail = UILabel()
@@ -1486,8 +1561,16 @@ private final class HomeTile: UIControl {
         highlight.alpha = 0
         addSubview(highlight)
 
-        // An app-icon style squircle: solid colour, white glyph.
+        // An app-icon style squircle: a lit-from-above gradient of the tint, white glyph.
         iconWell.backgroundColor = kind.tint
+        wellGradient.colors = [kind.tint.lighter(0.22).cgColor, kind.tint.cgColor]
+        wellGradient.startPoint = CGPoint(x: 0.5, y: 0)
+        wellGradient.endPoint = CGPoint(x: 0.5, y: 1)
+        wellGradient.cornerRadius = 9
+        wellGradient.cornerCurve = .continuous
+        iconWell.layer.insertSublayer(wellGradient, at: 0)
+        glass.layer.borderWidth = 0.5
+        glass.layer.borderColor = UIColor(white: 1, alpha: 0.10).cgColor
         iconWell.layer.cornerRadius = 9
         iconWell.layer.cornerCurve = .continuous
         iconWell.isUserInteractionEnabled = false
@@ -1558,6 +1641,7 @@ private final class HomeTile: UIControl {
         glass.frame = bounds
         highlight.frame = bounds
         iconWell.frame = CGRect(x: 12, y: 12, width: 30, height: 30)
+        wellGradient.frame = iconWell.bounds
         icon.frame = iconWell.bounds
         detail.frame = CGRect(x: iconWell.frame.maxX + 6, y: 12, width: max(0, bounds.width - iconWell.frame.maxX - 16), height: 30)
         let labelHeight = ceil(label.font.lineHeight)
