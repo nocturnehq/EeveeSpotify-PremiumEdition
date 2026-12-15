@@ -47,6 +47,11 @@ check(GlassTabBarGeometry.bottomInset(stockBottom: 667, windowBottom: 667, homeI
       "phones without home indicator need no extra inset")
 check(SpotifyShortcutRoutes.candidates(for: "spotify:internal:now-playing-queue").first == "spotify:now-playing:queue",
       "queue uses the registered route")
+check(SpotifyShortcutRoutes.radio(forTrack: "spotify:track:abc") == "spotify:radio:track:abc", "song radio is seeded by the track")
+check(SpotifyShortcutRoutes.radio(forTrack: "spotify:episode:abc") == nil, "episodes have no song radio")
+check(SpotifyShortcutRoutes.radio(forTrack: "spotify:track:") == nil, "an empty track id has no radio")
+check(SpotifyShortcutRoutes.candidates(for: "spotify:radio:track:abc") == ["spotify:station:track:abc", "spotify:radio:track:abc"],
+      "song radio tries the station route first")
 check(SpotifyShortcutRoutes.candidates(for: "spotify:recently-played").first == "spotify:internal:recents",
       "recents uses the in-app route")
 for uri in ["spotify:collection:tracks", "spotify:collection:downloads", "spotify:internal:sleepTimer", "spotify:internal:equalizer"] {

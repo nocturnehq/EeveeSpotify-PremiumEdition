@@ -1448,6 +1448,9 @@ private final class HeroCard: UIControl {
             if let uri = info.contextURI, !uri.isEmpty, uri != info.albumURI {
                 go.append(openAction("Open \(info.contextTitle ?? "Playlist")", subtitle: nil, uri: uri, symbol: "music.note.list"))
             }
+            if let uri = info.trackURI, let radio = SpotifyShortcutRoutes.radio(forTrack: uri) {
+                go.append(openAction("Song Radio", subtitle: info.title, uri: radio, symbol: "dot.radiowaves.left.and.right"))
+            }
             go.append(openAction("Queue", subtitle: nil, uri: "spotify:internal:now-playing-queue", symbol: "list.bullet"))
             var more: [UIMenuElement] = []
             if let uri = info.contextURI, !uri.isEmpty {

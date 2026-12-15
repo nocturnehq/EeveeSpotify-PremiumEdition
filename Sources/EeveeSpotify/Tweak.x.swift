@@ -182,6 +182,8 @@ struct EeveeSpotify: Tweak {
         if ExtrasSafety.safeMode {
             writeDebugLog("[INIT] Premium Extras paused (safe mode)")
         } else {
+            // Speed & pitch and the equalizer (ported from upstream 7.5.1); must be in before Spotify's audio starts.
+            activateSpeedPitch()
             activateEeveeHome()
             SleepFade.activate()
             QualityOfLife.activate()
