@@ -374,7 +374,9 @@ final class EeveeHomeHeader: UIView {
         switch section {
         case .greeting: return ceil(greeting.font.lineHeight) + 2 + ceil(subline.font.lineHeight)
         case .nowPlaying: return HeroCard.preferredHeight(for: width)
-        case .shortcuts: return HomeTile.preferredHeight * 2 + 10
+        case .shortcuts:
+            let rows = CGFloat((HomeTile.Kind.allCases.count + 2) / 3)
+            return HomeTile.preferredHeight * rows + 10 * (rows - 1)
         case .recents: return headed + RecentCard.height
         case .pinned: return headed + PinChip.height
         case .stats: return headed + StatsCard.preferredHeight
@@ -1398,7 +1400,7 @@ private final class HeroCard: UIControl {
 
 private final class HomeTile: UIControl {
     enum Kind: CaseIterable {
-        case liked, downloads, recents, queue, sleep, equalizer
+        case liked, downloads, recents, queue, sleep, equalizer, tiktok, search, library
 
         var order: Int { Kind.allCases.firstIndex(of: self) ?? 0 }
 
@@ -1410,6 +1412,9 @@ private final class HomeTile: UIControl {
             case .queue: return "Queue"
             case .sleep: return "Sleep timer"
             case .equalizer: return "Equalizer"
+            case .tiktok: return "TikTok sound"
+            case .search: return "Search"
+            case .library: return "Your Library"
             }
         }
 
@@ -1421,6 +1426,9 @@ private final class HomeTile: UIControl {
             case .queue: return "list.bullet"
             case .sleep: return "moon.zzz.fill"
             case .equalizer: return "slider.vertical.3"
+            case .tiktok: return "music.note.tv"
+            case .search: return "magnifyingglass"
+            case .library: return "books.vertical.fill"
             }
         }
 
@@ -1432,6 +1440,9 @@ private final class HomeTile: UIControl {
             case .queue: return UIColor(red: 1, green: 0.58, blue: 0.2, alpha: 1)
             case .sleep: return UIColor(red: 0.45, green: 0.45, blue: 0.98, alpha: 1)
             case .equalizer: return UIColor(red: 1, green: 0.36, blue: 0.56, alpha: 1)
+            case .tiktok: return UIColor(red: 0.16, green: 0.82, blue: 0.85, alpha: 1)
+            case .search: return UIColor(red: 0.6, green: 0.6, blue: 0.65, alpha: 1)
+            case .library: return UIColor(red: 0.95, green: 0.75, blue: 0.2, alpha: 1)
             }
         }
 
@@ -1443,6 +1454,9 @@ private final class HomeTile: UIControl {
             case .queue: return "spotify:internal:now-playing-queue"
             case .sleep: return "spotify:internal:sleepTimer"
             case .equalizer: return "spotify:internal:equalizer"
+            case .tiktok: return ""
+            case .search: return "spotify:search"
+            case .library: return "spotify:collection"
             }
         }
     }
@@ -1552,6 +1566,7 @@ private final class HomeTile: UIControl {
 
     @objc private func tapped() {
         Haptics.tap()
+        if kind == .tiktok { return TikTokSound.findFromClipboard() }
         SpotifyNavigator.open(kind.uri)
     }
 
