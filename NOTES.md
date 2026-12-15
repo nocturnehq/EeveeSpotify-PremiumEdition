@@ -117,3 +117,10 @@ Not attempted, with reasons: queue tools (no ObjC API), volume normalization pre
 - Toasts: "Sleep timer ended" when Eevee's timer pauses music with the app open; TikTok lookup says
   you're offline instead of failing.
 - CI run 49669002637 green (5 test suites). IPAs rebuilt into `~/VMs/windows-11/shared/ipas/`.
+
+## Round 3
+
+- Greeting subline adds "N-day streak" after 3+ days in a row with music (today not played yet doesn't
+  break it); Jump back in cards say when you last played them ("2 h ago", "Yesterday"). Both in
+  `HomeMoment`, unit-tested.
+- CI run 49672003506 green; IPAs rebuilt into `~/VMs/windows-11/shared/ipas/` (2026-12-16).
