@@ -12,6 +12,7 @@ enum ExtrasSafety {
     private static let armedKey = "eeveeExtrasLaunchArmed"
     private static let exitsKey = "eeveeExtrasEarlyExits"
     private static let pausedKey = "eeveeExtrasPaused"
+    private static let v2Key = "eeveeExtrasSafetyV2"
     private static let stableAfter: TimeInterval = 15
     private static var observer: NSObjectProtocol?
 
@@ -20,6 +21,12 @@ enum ExtrasSafety {
 
     static func begin() {
         let defaults = UserDefaults.standard
+        // v1 armed at process start, so background launches (audio, push) that iOS later
+        // killed counted as crashes and paused the extras for good. Clear that once.
+        if !defaults.bool(forKey: v2Key) {
+            defaults.set(true, forKey: v2Key)
+            resume()
+        }
         var exits = defaults.integer(forKey: exitsKey)
         exits = defaults.bool(forKey: armedKey) ? exits + 1 : 0
         defaults.set(exits, forKey: exitsKey)
@@ -31,7 +38,15 @@ enum ExtrasSafety {
             return
         }
 
-        defaults.set(true, forKey: armedKey)
+        // Arm only once Spotify is actually on screen; background launches never count.
+        observer = NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { _ in arm() }
+    }
+
+    private static func arm() {
+        if let observer { NotificationCenter.default.removeObserver(observer) }
+        UserDefaults.standard.set(true, forKey: armedKey)
         observer = NotificationCenter.default.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { _ in disarm() }

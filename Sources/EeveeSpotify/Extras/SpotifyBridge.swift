@@ -125,6 +125,16 @@ class SpotifyQuasarNavigationProviderHook: ClassHook<NSObject> {
 }
 
 func activateSpotifyNavigator() {
+    // Public spotify: links also work through iOS, which hands them back to Spotify.
+    // Internal routes don't, so say so instead of failing silently.
+    SpotifyNavigator.fallback = { uri in
+        let cannot = { SponsorBlockToast.shared.show(message: "Spotify can't open that here", actions: [], duration: 2.2) }
+        guard !uri.hasPrefix("spotify:internal:"), let url = URL(string: uri) else { return cannot() }
+        UIApplication.shared.open(url, options: [:]) { opened in
+            PremiumDiag.note("navigation through iOS \(opened ? "worked" : "failed"): \(uri)")
+            if !opened { cannot() }
+        }
+    }
     func hasProvider(_ name: String) -> Bool {
         guard let cls = NSClassFromString(name),
               let method = class_getInstanceMethod(cls, NSSelectorFromString("provideDefaultLinkDispatcher")),

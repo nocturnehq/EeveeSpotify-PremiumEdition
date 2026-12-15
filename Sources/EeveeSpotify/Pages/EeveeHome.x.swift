@@ -571,7 +571,7 @@ final class EeveeHomeHeader: UIView {
         for tile in tiles {
             switch tile.kind {
             case .sleep:
-                switch SpotifyPlayback.sleepTimer {
+                switch SleepFade.state {
                 case .off: tile.setDetail(nil)
                 case .endOfTrack: tile.setDetail("End of track")
                 case .at(let date):
@@ -1500,7 +1500,13 @@ private final class HomeTile: UIControl {
         isAccessibilityElement = true
         accessibilityTraits = .button
 
-        addTarget(self, action: #selector(tapped), for: .touchUpInside)
+        if kind == .sleep {
+            // Spotify's sleep timer has no route to open, so the tile sets Eevee's own timer.
+            isContextMenuInteractionEnabled = true
+            showsMenuAsPrimaryAction = true
+        } else {
+            addTarget(self, action: #selector(tapped), for: .touchUpInside)
+        }
         addTarget(self, action: #selector(pressDown), for: [.touchDown, .touchDragEnter])
         addTarget(self, action: #selector(pressUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
     }
@@ -1547,6 +1553,27 @@ private final class HomeTile: UIControl {
     @objc private func tapped() {
         Haptics.tap()
         SpotifyNavigator.open(kind.uri)
+    }
+
+    override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                         configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard kind == .sleep else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
+            let set: (String, Int) -> UIAction = { title, minutes in
+                UIAction(title: title) { _ in Haptics.tap(); SleepFade.setTimer(minutes: minutes) }
+            }
+            var items: [UIMenuElement] = [
+                set("15 minutes", 15), set("30 minutes", 30), set("45 minutes", 45), set("1 hour", 60),
+                UIAction(title: "End of track", image: UIImage(systemName: "music.note")) { _ in
+                    Haptics.tap(); SleepFade.setEndOfTrack()
+                },
+            ]
+            if SleepFade.ownDeadline != nil || SleepFade.ownEndOfTrack {
+                items.append(UIAction(title: "Turn off timer", image: UIImage(systemName: "xmark"),
+                                      attributes: .destructive) { _ in Haptics.tap(); SleepFade.cancelTimer() })
+            }
+            return UIMenu(title: "Stop playing in", children: items)
+        }
     }
 
     @objc private func pressDown() {

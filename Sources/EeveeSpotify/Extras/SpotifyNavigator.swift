@@ -6,6 +6,8 @@ enum SpotifyNavigator {
     private static let navigate = NSSelectorFromString("navigateToURI:options:interactionID:")
     private static var launchActions: [() -> Void] = []
     private(set) static var mainUILoaded = false
+    // Set by the UIKit side: opens a route through iOS or tells the user it can't.
+    static var fallback: ((String) -> Void)?
 
     // The Quasar navigation service does not use the legacy dispatcher's UI-loaded
     // setter. Observe the object returned by the actual navigation service instead.
@@ -54,7 +56,8 @@ enum SpotifyNavigator {
         }
         let candidates = SpotifyShortcutRoutes.candidates(for: uri)
         guard let dispatcher else {
-            PremiumDiag.note("navigation waiting for Spotify UI")
+            PremiumDiag.note("navigation: no dispatcher captured")
+            fallback?(uri)
             return
         }
         let check = NSSelectorFromString("canOpenURI:allowExternalApps:")
@@ -70,7 +73,8 @@ enum SpotifyNavigator {
                 return
             }
         }
-        PremiumDiag.note("navigation unavailable: \(uri)")
+        PremiumDiag.note("navigation refused in app: \(uri)")
+        fallback?(uri)
     }
 
     // 9.1.94 uses the reason/completion/result form. Older builds used interactionID.

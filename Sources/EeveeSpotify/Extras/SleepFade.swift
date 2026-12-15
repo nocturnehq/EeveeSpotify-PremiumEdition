@@ -22,8 +22,34 @@ enum SleepFade {
         return view
     }()
 
+    // Eevee's own timer, set from the Sleep tile. Spotify's timer has no public setter,
+    // so this one pauses playback itself; Spotify's own timer still works alongside it.
+    private(set) static var ownDeadline: Date?
+    private(set) static var ownEndOfTrack = false
+
+    static var state: SleepTimerState {
+        if let ownDeadline { return .at(ownDeadline) }
+        return ownEndOfTrack ? .endOfTrack : SpotifyPlayback.sleepTimer
+    }
+
+    static func setTimer(minutes: Int) {
+        ownDeadline = Date().addingTimeInterval(TimeInterval(minutes * 60))
+        ownEndOfTrack = false
+        PremiumDiag.note("eevee sleep timer set: \(minutes) min")
+    }
+
+    static func setEndOfTrack() {
+        ownDeadline = nil
+        ownEndOfTrack = true
+        PremiumDiag.note("eevee sleep timer set: end of track")
+    }
+
+    static func cancelTimer() {
+        ownDeadline = nil
+        ownEndOfTrack = false
+    }
+
     static func activate() {
-        guard UserDefaults.extrasOptions.sleepFade else { return }
         // If Spotify was killed mid-fade, give the volume back on the next launch.
         if let saved = UserDefaults.standard.object(forKey: restoreKey) as? Float {
             UserDefaults.standard.removeObject(forKey: restoreKey)
@@ -53,12 +79,24 @@ enum SleepFade {
 
     private static func step() {
         guard SpotifyPlayback.hasPlayer || startVolume != nil else { return }
-        let state = SpotifyPlayback.sleepTimer
+        let state = self.state
         if state != lastTimer {
             PremiumDiag.note("sleep timer now \(state)")
             lastTimer = state
         }
         let paused = SpotifyPlayback.isPaused
+
+        // Our own timer pauses by itself. shortcut: 1 s ticks can miss the last moment of a
+        // track, so end-of-track stops 1.5 s early; use a player observer if that annoys.
+        if ownDeadline != nil || ownEndOfTrack, let left = countdown(state)?.left, left <= (ownEndOfTrack ? 1.5 : 0) {
+            cancelTimer()
+            if !paused {
+                SpotifyPlayback.pause()
+                PremiumDiag.note("eevee sleep timer paused playback")
+            }
+            return
+        }
+        guard UserDefaults.extrasOptions.sleepFade || startVolume != nil else { return }
 
         guard let remaining = countdown(state), !paused || startVolume == nil else {
             // Timer cancelled, or Spotify has paused: hand the volume back.

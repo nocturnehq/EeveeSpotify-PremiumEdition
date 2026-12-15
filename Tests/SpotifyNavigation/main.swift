@@ -54,8 +54,11 @@ final class WrongABIDispatcher: NSObject {
 }
 
 check(Thread.isMainThread, "test must start on main thread")
+var fellBack: [String] = []
+SpotifyNavigator.fallback = { fellBack.append($0) }
 SpotifyNavigator.open("spotify:collection:tracks")
-check(PremiumDiag.notes.last == "navigation waiting for Spotify UI", "missing dispatcher is diagnosed")
+check(PremiumDiag.notes.last == "navigation: no dispatcher captured", "missing dispatcher is diagnosed")
+check(fellBack == ["spotify:collection:tracks"], "missing dispatcher must fall back instead of doing nothing")
 
 // Reproduce the device failure: this provider result never sends setMainUILoaded.
 let current = CurrentDispatcher()
@@ -75,6 +78,7 @@ check(current.opened.last == "spotify:recently-played", "try the supported fallb
 let before = current.opened.count
 SpotifyNavigator.open("spotify:internal:unsupported-test")
 check(current.opened.count == before, "unsupported routes must not be dispatched")
+check(fellBack.last == "spotify:internal:unsupported-test", "refused routes must reach the fallback, never fail silently")
 
 let wrong = WrongABIDispatcher()
 SpotifyNavigator.capture(wrong, via: "test")
