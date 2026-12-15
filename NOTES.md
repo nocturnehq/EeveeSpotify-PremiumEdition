@@ -134,7 +134,7 @@ Not attempted, with reasons: queue tools (no ObjC API), volume normalization pre
 
 ## Final summary (2026-12-16)
 
-Branch `overnight-home-qol` on top of `fix/polish2-device-issues`, all pushed, last CI green (see below).
+Branch `overnight-home-qol` on top of `fix/polish2-device-issues`, all pushed. Last CI: run 49675514899, green.
 
 - **Home redesign:** artwork-coloured aura, time-of-day greeting with icon, listening time and streak,
   polished 3×3 tile grid, 7-day chart, "2 h ago" on Jump back in.
