@@ -134,6 +134,12 @@ enum GlassTabBar {
         activateGlassCustomTabs()
         if let stock { sync(stock) }
     }
+    // Coming back to the app is when a half-ready launch bar gets its second chance.
+    private static let activeObserver = NotificationCenter.default.addObserver(
+        forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+    ) { _ in
+        if let stock, stock.window != nil { sync(stock) }
+    }
 
     static func sync(_ stock: UIView) {
         // The container's tabBarView property can be a wrapper containing the real
@@ -141,6 +147,7 @@ enum GlassTabBar {
         guard let cls = NSClassFromString(GlassTabBarViewHook.targetName), stock.isKind(of: cls) else { return }
         _ = observer
         _ = tintObserver
+        _ = activeObserver
         self.stock = stock
         let bar = systemBar(on: stock)
         guard let row = tabRow(in: stock) else { retryWhenReady(stock); return }
@@ -219,11 +226,14 @@ enum GlassTabBar {
 
     // The first layout can precede Spotify adding/sizing its tab row. Retry that
     // state too, rather than waiting for a settings screen to cause another layout.
+    // A slow cold launch (splash, login, startup page) can outlast the fast retries, and
+    // Spotify doesn't always re-lay out the bar afterwards, so keep checking every second.
     private static func retryWhenReady(_ stock: UIView) {
         let key = ObjectIdentifier(stock)
-        guard readinessAttempts[key, default: 0] < 40, pendingRetries.insert(key).inserted else { return }
+        let attempts = readinessAttempts[key, default: 0]
+        guard attempts < 160, pendingRetries.insert(key).inserted else { return }
         readinessAttempts[key, default: 0] += 1
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { [weak stock] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + (attempts < 40 ? 0.25 : 1)) { [weak stock] in
             pendingRetries.remove(key)
             if let stock, stock.window != nil { sync(stock) }
         }
