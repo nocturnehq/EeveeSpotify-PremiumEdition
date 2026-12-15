@@ -52,6 +52,14 @@ check(SpotifyShortcutRoutes.radio(forTrack: "spotify:episode:abc") == nil, "epis
 check(SpotifyShortcutRoutes.radio(forTrack: "spotify:track:") == nil, "an empty track id has no radio")
 check(SpotifyShortcutRoutes.candidates(for: "spotify:radio:track:abc") == ["spotify:station:track:abc", "spotify:radio:track:abc"],
       "song radio tries the station route first")
+check(SpotifyShortcutRoutes.uri(fromWebLink: "https://open.spotify.com/track/abc?si=x") == "spotify:track:abc", "copied track link")
+check(SpotifyShortcutRoutes.uri(fromWebLink: " https://open.spotify.com/intl-de/album/xyz\n") == "spotify:album:xyz", "localised album link")
+check(SpotifyShortcutRoutes.uri(fromWebLink: "https://example.com/track/abc") == nil, "other sites are ignored")
+check(SpotifyShortcutRoutes.uri(fromWebLink: "https://open.spotify.com/user/abc") == nil, "unsupported kinds are ignored")
+check(SpotifyShortcutRoutes.speedBadge(1) == nil, "normal speed has no badge")
+check(SpotifyShortcutRoutes.speedBadge(1.25) == "1.25×", "speed badge keeps hundredths")
+check(SpotifyShortcutRoutes.speedBadge(1.5) == "1.5×", "speed badge trims zeros")
+check(SpotifyShortcutRoutes.speedBadge(0.75) == "0.75×", "slow speed badge")
 check(SpotifyShortcutRoutes.candidates(for: "spotify:recently-played").first == "spotify:internal:recents",
       "recents uses the in-app route")
 for uri in ["spotify:collection:tracks", "spotify:collection:downloads", "spotify:internal:sleepTimer", "spotify:internal:equalizer"] {

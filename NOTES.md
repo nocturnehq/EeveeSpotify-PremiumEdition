@@ -47,3 +47,30 @@ Not attempted, with reasons: queue tools (no ObjC API), volume normalization pre
   `Tests/HomeMoment`).
 - Tiles: lit-from-above gradient icon wells and a fine glass edge; grid is now 3×3 with TikTok sound,
   Search and Your Library.
+
+## Stage 2 — Missing features
+
+- **Speed & pitch** (user request, port of upstream 7.5.1 / Vitrine, GPL-3.0): row in the full-screen
+  player's ⋯ menu. Every hooked class and selector (`SPTPlayerState`, `SPTEsperantoPlayer`,
+  `NowPlaying_ModesImpl.HeaderElementsUnit`, `ContextMenu_InternalImpl.ContextMenuViewController`,
+  `player:stateDidChange:`, `seekTo:relative:options:creatorTimestampPositionMs:` …) was found in the
+  9.1.94 binary before porting. Activated with the Premium Extras, so a crash loop's safe mode skips it.
+- **15-band equalizer + AutoEq headphone correction** (same port): new "Equalizer" page in Eevee settings.
+- **Song radio from here** (README roadmap): "Song Radio" in the now-playing card's long-press menu.
+  Tries `spotify:station:track:…`, then `spotify:radio:track:…`; if Spotify refuses both, the navigator
+  hands it to iOS and shows a toast if that fails too (tested in `Tests/Polish2DeviceIssues`).
+
+## Stage 3 — Quality-of-life tweaks (12)
+
+1. Equalizer tile opens Eevee's own equalizer as a sheet when the engine is in (Spotify's page otherwise).
+2. Equalizer tile long-press: speed presets 0.75× / Normal / 1.25× / 1.5× / 2×, current one ticked.
+3. Equalizer tile shows the current speed ("1.25×") when it isn't normal.
+4. Sleep timer menu gains "Add 10 minutes" while Eevee's timer runs.
+5. Sleep timer choices confirm with a toast ("Music stops in 30 minutes", "Sleep timer off").
+6. Search tile long-press: "Search “copied text”" from the clipboard.
+7. Search tile long-press: "More by <current artist>".
+8. TikTok tile: a copied open.spotify.com link opens directly (localised /intl-xx/ links too, tested).
+9. Now-playing card: "Copy Song & Artist" as plain text.
+10. "Share Song" shares "Title · Artist" with the link, not a bare URL.
+11. Tapping the "Your listening" card opens Recently played.
+12. Holding the greeting opens Eevee Home's settings (Premium Extras) in a sheet.

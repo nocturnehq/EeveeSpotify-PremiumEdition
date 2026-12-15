@@ -44,6 +44,13 @@ enum SleepFade {
         PremiumDiag.note("eevee sleep timer set: end of track")
     }
 
+    // "Add 10 minutes": from the running deadline, or from now if the timer was set to end of track.
+    static func extend(minutes: Int) {
+        let base = max(ownDeadline ?? Date(), Date())
+        ownDeadline = base.addingTimeInterval(TimeInterval(minutes * 60))
+        ownEndOfTrack = false
+    }
+
     static func cancelTimer() {
         ownDeadline = nil
         ownEndOfTrack = false

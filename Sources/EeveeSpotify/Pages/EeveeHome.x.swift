@@ -1,4 +1,5 @@
 import Orion
+import SwiftUI
 import UIKit
 
 // Eevee Home: a reimagined top of the Home tab. A greeting, a "now playing" hero card
@@ -363,6 +364,13 @@ final class EeveeHomeHeader: UIView {
         }
         [recentsHeader, recentsScroll, pinnedHeader, pinnedScroll, statsHeader, statsCard].forEach(addSubview)
 
+        // Tapping the listening card opens Recently played; holding the greeting opens Home's settings.
+        statsCard.addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(statsTapped)))
+        statsCard.accessibilityTraits.insert(.button)
+        greeting.isUserInteractionEnabled = true
+        greeting.addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(greetingHeld(_:))))
+        greeting.accessibilityHint = "Hold to customise Eevee Home"
+
         applyFonts()
         rebuildPins()
         rebuildRecents()
@@ -556,6 +564,18 @@ final class EeveeHomeHeader: UIView {
         }
     }
 
+    @objc private func statsTapped() {
+        Haptics.tap()
+        SpotifyNavigator.open("spotify:recently-played")
+    }
+
+    @objc private func greetingHeld(_ gesture: UILongPressGestureRecognizer) {
+        guard gesture.state == .began, let presenter = topViewController(from: self) else { return }
+        Haptics.firm()
+        let page = UIHostingController(rootView: NavigationView { ExtrasSettingsView() }.navigationViewStyle(.stack))
+        presenter.present(page, animated: true)
+    }
+
     // MARK: Changes
 
     @objc private func optionsChanged() {
@@ -658,6 +678,8 @@ final class EeveeHomeHeader: UIView {
             case .downloads:
                 tile.setDetail(offline ? "Offline" : nil)
                 tile.setEmphasised(offline)
+            case .equalizer:
+                tile.setDetail(SpeedPitch.installed ? SpotifyShortcutRoutes.speedBadge(SpeedPitch.speed) : nil)
             default:
                 break
             }
@@ -1431,13 +1453,17 @@ private final class HeroCard: UIControl {
             var share: [UIMenuElement] = []
             if let uri = info.trackURI, let link = SpotifyNavigator.webLink(uri) {
                 share.append(UIAction(title: "Share Song", image: UIImage(systemName: "square.and.arrow.up")) { _ in
-                    self?.share(link)
+                    self?.share(link, text: "\(info.title) · \(info.artist)")
                 })
                 share.append(UIAction(title: "Copy Song Link", image: UIImage(systemName: "link")) { _ in
                     UIPasteboard.general.url = link
                     Haptics.success()
                 })
             }
+            share.append(UIAction(title: "Copy Song & Artist", image: UIImage(systemName: "doc.on.doc")) { _ in
+                UIPasteboard.general.string = "\(info.title) - \(info.artist)"
+                Haptics.success()
+            })
             var go: [UIMenuElement] = []
             if let uri = info.artistURI {
                 go.append(openAction("Go to Artist", subtitle: info.artist, uri: uri, symbol: "person.crop.circle"))
@@ -1464,9 +1490,9 @@ private final class HeroCard: UIControl {
         }
     }
 
-    private func share(_ link: URL) {
+    private func share(_ link: URL, text: String) {
         guard let presenter = topViewController(from: self) else { return }
-        let sheet = UIActivityViewController(activityItems: [link], applicationActivities: nil)
+        let sheet = UIActivityViewController(activityItems: [text, link], applicationActivities: nil)
         sheet.popoverPresentationController?.sourceView = self
         sheet.popoverPresentationController?.sourceRect = bounds
         presenter.present(sheet, animated: true)
@@ -1606,6 +1632,8 @@ private final class HomeTile: UIControl {
             showsMenuAsPrimaryAction = true
         } else {
             addTarget(self, action: #selector(tapped), for: .touchUpInside)
+            // Long-press extras on some tiles (speed, clipboard search).
+            isContextMenuInteractionEnabled = [.equalizer, .search, .tiktok].contains(kind)
         }
         addTarget(self, action: #selector(pressDown), for: [.touchDown, .touchDragEnter])
         addTarget(self, action: #selector(pressUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
@@ -1653,29 +1681,109 @@ private final class HomeTile: UIControl {
 
     @objc private func tapped() {
         Haptics.tap()
-        if kind == .tiktok { return TikTokSound.findFromClipboard() }
-        SpotifyNavigator.open(kind.uri)
+        switch kind {
+        case .tiktok:
+            // A copied Spotify link opens straight away; anything else is treated as a TikTok link.
+            if let text = UIPasteboard.general.string, let uri = SpotifyShortcutRoutes.uri(fromWebLink: text) {
+                return SpotifyNavigator.open(uri)
+            }
+            TikTokSound.findFromClipboard()
+        case .equalizer where SpeedPitch.installed:
+            // Eevee's own equalizer, when the engine is in; Spotify's page otherwise.
+            presentEqualizer()
+        default:
+            SpotifyNavigator.open(kind.uri)
+        }
+    }
+
+    private func presentEqualizer() {
+        guard let presenter = topViewController(from: self) else { return SpotifyNavigator.open(kind.uri) }
+        let page = UIHostingController(rootView: NavigationView { EqualizerSettingsView() }.navigationViewStyle(.stack))
+        presenter.present(page, animated: true)
+    }
+
+    private static func toast(_ text: String) {
+        SponsorBlockToast.shared.show(message: text, actions: [], duration: 2)
     }
 
     override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                          configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
-        guard kind == .sleep else { return nil }
-        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in
-            let set: (String, Int) -> UIAction = { title, minutes in
-                UIAction(title: title) { _ in Haptics.tap(); SleepFade.setTimer(minutes: minutes) }
-            }
-            var items: [UIMenuElement] = [
-                set("15 minutes", 15), set("30 minutes", 30), set("45 minutes", 45), set("1 hour", 60),
-                UIAction(title: "End of track", image: UIImage(systemName: "music.note")) { _ in
-                    Haptics.tap(); SleepFade.setEndOfTrack()
-                },
-            ]
-            if SleepFade.ownDeadline != nil || SleepFade.ownEndOfTrack {
-                items.append(UIAction(title: "Turn off timer", image: UIImage(systemName: "xmark"),
-                                      attributes: .destructive) { _ in Haptics.tap(); SleepFade.cancelTimer() })
-            }
-            return UIMenu(title: "Stop playing in", children: items)
+        switch kind {
+        case .sleep: return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in Self.sleepMenu() }
+        case .equalizer:
+            guard SpeedPitch.speedAvailable else { return nil }
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in self?.speedMenu() }
+        case .search, .tiktok:
+            return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in Self.searchMenu() }
+        default: return nil
         }
+    }
+
+    private static func sleepMenu() -> UIMenu {
+        let set: (String, Int) -> UIAction = { title, minutes in
+            UIAction(title: title) { _ in
+                Haptics.success(); SleepFade.setTimer(minutes: minutes)
+                toast("Music stops in \(title)")
+            }
+        }
+        var items: [UIMenuElement] = [
+            set("15 minutes", 15), set("30 minutes", 30), set("45 minutes", 45), set("1 hour", 60),
+            UIAction(title: "End of track", image: UIImage(systemName: "music.note")) { _ in
+                Haptics.success(); SleepFade.setEndOfTrack()
+                toast("Music stops after this track")
+            },
+        ]
+        if SleepFade.ownDeadline != nil || SleepFade.ownEndOfTrack {
+            items.insert(UIAction(title: "Add 10 minutes", image: UIImage(systemName: "plus")) { _ in
+                Haptics.tap(); SleepFade.extend(minutes: 10)
+                toast("10 more minutes")
+            }, at: 0)
+            items.append(UIAction(title: "Turn off timer", image: UIImage(systemName: "xmark"),
+                                  attributes: .destructive) { _ in
+                Haptics.tap(); SleepFade.cancelTimer()
+                toast("Sleep timer off")
+            })
+        }
+        return UIMenu(title: "Stop playing in", children: items)
+    }
+
+    private func speedMenu() -> UIMenu {
+        let current = SpeedPitch.speed
+        let speeds: [UIMenuElement] = [0.75, 1, 1.25, 1.5, 2].map { speed in
+            UIAction(title: SpotifyShortcutRoutes.speedBadge(speed) ?? "Normal",
+                     state: abs(current - speed) < 0.005 ? .on : .off) { _ in
+                Haptics.tap(); SpeedPitch.speed = speed
+            }
+        }
+        let open = UIAction(title: "Equalizer…", image: UIImage(systemName: "slider.vertical.3")) { [weak self] _ in
+            self?.presentEqualizer()
+        }
+        return UIMenu(title: "", children: [UIMenu(title: "Speed", options: .displayInline, children: speeds), open])
+    }
+
+    private static func searchMenu() -> UIMenu {
+        var items: [UIMenuElement] = []
+        if let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+           !text.contains("://"), text.count <= 120 {
+            items.append(UIAction(title: "Search “\(text.prefix(30))”", image: UIImage(systemName: "doc.on.clipboard")) { _ in
+                search(text)
+            })
+        }
+        if let artist = SpotifyPlayback.info?.artist, !artist.isEmpty {
+            items.append(UIAction(title: "More by \(artist)", image: UIImage(systemName: "person.crop.circle")) { _ in
+                search(artist)
+            })
+        }
+        items.append(UIAction(title: "Search", image: UIImage(systemName: "magnifyingglass")) { _ in
+            SpotifyNavigator.open("spotify:search")
+        })
+        return UIMenu(title: "", children: items)
+    }
+
+    private static func search(_ text: String) {
+        Haptics.tap()
+        let encoded = text.addingPercentEncoding(withAllowedCharacters: .urlQueryAllowed) ?? text
+        SpotifyNavigator.open("spotify:search:\(encoded)")
     }
 
     @objc private func pressDown() {
