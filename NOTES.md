@@ -74,3 +74,33 @@ Not attempted, with reasons: queue tools (no ObjC API), volume normalization pre
 10. "Share Song" shares "Title · Artist" with the link, not a bare URL.
 11. Tapping the "Your listening" card opens Recently played.
 12. Holding the greeting opens Eevee Home's settings (Premium Extras) in a sheet.
+
+## Builds and checks
+
+- CI run 49650251061 (`macos-latest`, branch head 2bc35ad): green. It covers all three stages, since the
+  stage 1 runs never got a runner (GitHub macOS capacity: "job was not acquired by Runner", not a code
+  error); the stages were then pushed together and built once. macOS tests that passed in that run:
+  `Tests/Polish2DeviceIssues` (routes, song radio, web-link parsing, speed badge), `Tests/SpotifyNavigation`,
+  `Tests/HomeMoment`. There is no Swift linter in this repo; the Theos build with warnings is the check.
+- IPAs: `~/.local/share/eevee-tools/build_ipa.sh 49650251061`. The clean decrypted 9.1.94 IPA is missing on
+  this machine, so the script now swaps the new `EeveeSpotify.dylib`, `EeveeSwiftProtobuf.framework`,
+  `EeveeSpotify.bundle` and `zxPluginsInject.dylib` into the earlier Eevee build
+  (`~/Downloads/EeveeSpotify-old-builds/EeveeSpotify-PremiumEdition-WithExtensions.ipa`, same @rpath
+  load commands, so no re-injection). Checked: one load command per tweak library, new code present,
+  binaries keep +x.
+- Output: `~/VMs/windows-11/shared/ipas/EeveeSpotify-PremiumEdition-Extras.ipa` and
+  `…-Extras-WithExtensions.ipa`. **Not in the VM's Downloads folder**: the VM has no guest agent, its
+  `\\10.0.2.4\qemu` share doesn't open, typing commands into Windows set off Defender, and writing the
+  NTFS disk offline needs root (`qemu-nbd`/libguestfs). In Windows, open Edge at the shared folder or copy
+  from `\\10.0.2.4\qemu\ipas` once file sharing is allowed.
+
+## Open assumptions / not verified
+
+- Nothing tonight ran on the phone. Speed & pitch and the equalizer are upstream code built for Spotify
+  9.2.x; their hooks exist in 9.1.94, but whether the audio rebinding behaves the same is unverified. If
+  Spotify crash-loops, Eevee's safe mode pauses all Premium Extras (including this) automatically.
+- `spotify:station:track:<id>` for Song Radio is a guess at 9.1.94's route; the older `spotify:radio:` URI
+  and iOS hand-off are fallbacks, with a toast if all fail.
+- The aura and greeting symbol colours were chosen without a device screenshot.
+- iPhone: visible in `lsusb` but not to `usbmuxd` after the VM released it; the earlier fix (stop
+  gvfsd-gphoto2, restart usbmuxd) needs sudo, so it was left.
