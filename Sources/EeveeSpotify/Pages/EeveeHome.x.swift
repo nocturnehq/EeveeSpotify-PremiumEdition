@@ -336,6 +336,8 @@ final class EeveeHomeHeader: UIView {
         greeting.minimumScaleFactor = 0.7
         greeting.accessibilityTraits = .header
         subline.textColor = Style.secondary
+        subline.adjustsFontSizeToFitWidth = true
+        subline.minimumScaleFactor = 0.8
         sublineIcon.contentMode = .center
         sublineIcon.tintColor = Style.green
         greetingSymbol.contentMode = .center
@@ -647,7 +649,11 @@ final class EeveeHomeHeader: UIView {
                 greetingSymbol.tintColor = moment.tint
             }
             let line = offline ? "Offline · your downloads are ready"
-                : HomeMoment.subline(date: Self.dateFormatter.string(from: Date()), listened: ListeningLog.summary.today)
+                : { () -> String in
+                    let summary = ListeningLog.summary
+                    return HomeMoment.subline(date: Self.dateFormatter.string(from: Date()), listened: summary.today,
+                                              streak: HomeMoment.streak(summary.lastSevenDays))
+                }()
             if subline.text != line { subline.text = line }
             if sublineIcon.isHidden == offline { setNeedsLayout() }
         }
@@ -1954,7 +1960,7 @@ private final class RecentCard: UIControl {
 
         title.text = entry.title
         title.textColor = Style.primary
-        kind.text = entry.kind
+        kind.text = "\(entry.kind) · \(HomeMoment.ago(entry.lastPlayed))"
         kind.textColor = Style.tertiary
         [title, kind].forEach {
             $0.isUserInteractionEnabled = false
@@ -1963,7 +1969,7 @@ private final class RecentCard: UIControl {
         applyFonts()
 
         isAccessibilityElement = true
-        accessibilityLabel = "\(entry.title), \(entry.kind)"
+        accessibilityLabel = "\(entry.title), \(entry.kind), \(HomeMoment.ago(entry.lastPlayed))"
         accessibilityHint = "Long-press for options"
         accessibilityTraits = .button
         isContextMenuInteractionEnabled = true

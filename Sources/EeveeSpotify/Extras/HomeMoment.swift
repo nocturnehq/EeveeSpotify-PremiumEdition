@@ -32,10 +32,35 @@ struct HomeMoment: Equatable {
         }
     }
 
-    // "Monday 15 December · 1 h 12 min today"; the listening part only once there is a minute of it.
-    static func subline(date: String, listened seconds: Double) -> String {
-        guard let time = duration(seconds) else { return date }
-        return "\(date) · \(time) today"
+    // "Monday 15 December · 1 h 12 min today · 4-day streak"; each part only once it means something.
+    static func subline(date: String, listened seconds: Double, streak: Int = 0) -> String {
+        var parts = [date]
+        if let time = duration(seconds) { parts.append("\(time) today") }
+        if streak >= 3 { parts.append("\(streak)-day streak") }
+        return parts.joined(separator: " · ")
+    }
+
+    // Days in a row with at least a minute of music, counting back from today (last element).
+    // Today not played yet doesn't break the streak until the day is over.
+    static func streak(_ lastDays: [Double]) -> Int {
+        var days = lastDays
+        if let today = days.last, today < 60 { days.removeLast() }
+        var count = 0
+        for seconds in days.reversed() {
+            guard seconds >= 60 else { break }
+            count += 1
+        }
+        return count
+    }
+
+    // "Just now", "12 min ago", "3 h ago", "Yesterday", "4 days ago" for Jump back in.
+    static func ago(_ date: Date, now: Date = Date(), calendar: Calendar = .current) -> String {
+        let seconds = max(0, now.timeIntervalSince(date))
+        if seconds < 120 { return "Just now" }
+        if seconds < 3600 { return "\(Int(seconds / 60)) min ago" }
+        if calendar.isDate(date, inSameDayAs: now) { return "\(Int(seconds / 3600)) h ago" }
+        let days = calendar.dateComponents([.day], from: calendar.startOfDay(for: date), to: calendar.startOfDay(for: now)).day ?? 0
+        return days <= 1 ? "Yesterday" : "\(days) days ago"
     }
 
     static func duration(_ seconds: Double) -> String? {
