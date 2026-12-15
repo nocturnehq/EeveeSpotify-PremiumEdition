@@ -227,6 +227,29 @@ private enum Accent {
     }
 }
 
+// MARK: - Sheets
+
+// Eevee pages opened from Home: in their own navigation stack, with a Done button, dark like Spotify.
+private enum EeveeSheet {
+    private struct Host<Content: View>: View {
+        @Environment(\.presentationMode) private var presentation
+        let content: Content
+
+        var body: some View {
+            NavigationView {
+                content.navigationBarItems(trailing: Button("Done") { presentation.wrappedValue.dismiss() }.font(.body.weight(.semibold)))
+            }
+            .navigationViewStyle(StackNavigationViewStyle())
+        }
+    }
+
+    static func make<Content: View>(@ViewBuilder _ content: () -> Content) -> UIViewController {
+        let page = UIHostingController(rootView: Host(content: content()))
+        page.overrideUserInterfaceStyle = .dark
+        return page
+    }
+}
+
 // MARK: - Aura
 
 // A soft glow in the playing artwork's colour behind the whole header, reaching up under
@@ -574,8 +597,7 @@ final class EeveeHomeHeader: UIView {
     @objc private func greetingHeld(_ gesture: UILongPressGestureRecognizer) {
         guard gesture.state == .began, let presenter = topViewController(from: self) else { return }
         Haptics.firm()
-        let page = UIHostingController(rootView: NavigationView { ExtrasSettingsView() }.navigationViewStyle(.stack))
-        presenter.present(page, animated: true)
+        presenter.present(EeveeSheet.make { ExtrasSettingsView() }, animated: true)
     }
 
     // MARK: Changes
@@ -1639,7 +1661,7 @@ private final class HomeTile: UIControl {
         } else {
             addTarget(self, action: #selector(tapped), for: .touchUpInside)
             // Long-press extras on some tiles (speed, clipboard search).
-            isContextMenuInteractionEnabled = [.equalizer, .search, .tiktok].contains(kind)
+            isContextMenuInteractionEnabled = [.equalizer, .search].contains(kind)
         }
         addTarget(self, action: #selector(pressDown), for: [.touchDown, .touchDragEnter])
         addTarget(self, action: #selector(pressUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
@@ -1704,8 +1726,7 @@ private final class HomeTile: UIControl {
 
     private func presentEqualizer() {
         guard let presenter = topViewController(from: self) else { return SpotifyNavigator.open(kind.uri) }
-        let page = UIHostingController(rootView: NavigationView { EqualizerSettingsView() }.navigationViewStyle(.stack))
-        presenter.present(page, animated: true)
+        presenter.present(EeveeSheet.make { EqualizerSettingsView() }, animated: true)
     }
 
     private static func toast(_ text: String) {
@@ -1719,7 +1740,7 @@ private final class HomeTile: UIControl {
         case .equalizer:
             guard SpeedPitch.speedAvailable else { return nil }
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in self?.speedMenu() }
-        case .search, .tiktok:
+        case .search:
             return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in Self.searchMenu() }
         default: return nil
         }
@@ -1773,6 +1794,11 @@ private final class HomeTile: UIControl {
            !text.contains("://"), text.count <= 120 {
             items.append(UIAction(title: "Search “\(text.prefix(30))”", image: UIImage(systemName: "doc.on.clipboard")) { _ in
                 search(text)
+            })
+        }
+        if let info = SpotifyPlayback.info, !info.title.isEmpty {
+            items.append(UIAction(title: "Other versions of “\(info.title.prefix(24))”", image: UIImage(systemName: "music.note.list")) { _ in
+                search(info.title)
             })
         }
         if let artist = SpotifyPlayback.info?.artist, !artist.isEmpty {
@@ -2142,7 +2168,7 @@ private final class StatsCard: UIView {
         columns[1].value.text = Self.duration(summary.week)
         columns[2].value.text = summary.topArtist ?? "–"
         accessibilityLabel = hasData
-            ? "Today \(Self.duration(summary.today)), this week \(Self.duration(summary.week)), top artist \(summary.topArtist ?? "none")"
+            ? "Today \(Self.duration(summary.today)), this week \(Self.duration(summary.week)), top artist \(summary.topArtist ?? "none"), music on \(summary.activeDays) of the last 7 days"
             : empty.text
     }
 

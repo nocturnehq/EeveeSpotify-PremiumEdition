@@ -124,3 +124,25 @@ Not attempted, with reasons: queue tools (no ObjC API), volume normalization pre
   break it); Jump back in cards say when you last played them ("2 h ago", "Yesterday"). Both in
   `HomeMoment`, unit-tested.
 - CI run 49672003506 green; IPAs rebuilt into `~/VMs/windows-11/shared/ipas/` (2026-12-16).
+
+## Final round and polish
+
+- Sheets opened from Home (Equalizer, Home settings) get a **Done** button and stay dark.
+- Search tile long-press adds "Other versions of “current song”" (covers, remixes, live takes).
+- "Your listening" card reads out how many of the last 7 days had music (VoiceOver).
+- The TikTok tile no longer shows the search menu on long-press; that menu lives on the Search tile only.
+
+## Final summary (2026-12-16)
+
+Branch `overnight-home-qol` on top of `fix/polish2-device-issues`, all pushed, last CI green (see below).
+
+- **Home redesign:** artwork-coloured aura, time-of-day greeting with icon, listening time and streak,
+  polished 3×3 tile grid, 7-day chart, "2 h ago" on Jump back in.
+- **Features:** speed & pitch, 15-band equalizer with AutoEq (upstream 7.5.1 port), song radio, hide Home
+  shelves by heading, TikTok sound finder.
+- **QoL:** the 12 listed in stage 3 plus the round 2/3/final additions above.
+- **Tests (macOS, in CI):** Polish2DeviceIssues, SpotifyNavigation, HomeMoment, HomeFeedFilter.
+- **IPAs:** `~/VMs/windows-11/shared/ipas/` (built from the last green run). Not in the VM's Downloads; see
+  "Builds and checks" for why.
+- **Untested on device:** everything from tonight. Highest risk: speed & pitch/equalizer audio rebinding
+  on 9.1.94 (safe mode catches a crash loop) and whether 9.1.94's Home feed matches the shelf filter.
