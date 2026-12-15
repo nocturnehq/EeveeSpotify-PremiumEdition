@@ -123,7 +123,7 @@ struct ExtrasSettingsView: View {
                 header: Text("Home shelves"),
                 footer: Text("Hides Spotify's Home shelves whose heading is on your list. Your personal mixes (Daily Mix, Discover Weekly, Release Radar…) are always kept. Restart Spotify after changing this.")
             ) {
-                SettingsToggle(title: "Hide shelves by heading", icon: "rectangle.stack.badge.minus", color: .indigo,
+                SettingsToggle(title: "Hide shelves by heading", icon: "rectangle.stack.badge.minus", color: .purple,
                                isOn: Binding(get: { hideShelves }, set: { hideShelves = $0; UserDefaults.homeUnwantedShelvesHidden = $0 }))
                 if hideShelves {
                     NavigationLink(destination: HomeHiddenShelfTitlesView(titles: $hiddenShelfTitles)) {
