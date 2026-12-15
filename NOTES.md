@@ -104,3 +104,16 @@ Not attempted, with reasons: queue tools (no ObjC API), volume normalization pre
 - The aura and greeting symbol colours were chosen without a device screenshot.
 - iPhone: visible in `lsusb` but not to `usbmuxd` after the VM released it; the earlier fix (stop
   gvfsd-gphoto2, restart usbmuxd) needs sudo, so it was left.
+
+## Round 2 ("more", 2026-12-16)
+
+- **Hide Home shelves by heading** (README roadmap "choose which shelves appear"): upstream 7.5.1's
+  `HomeFeedFilter` + `HomeShelfPolicy` run as a second pass after the ad stripper in
+  `SpotifyResponsePatcher` (no new network hooks). Off by default; Premium Extras → Home shelves.
+  Personal mixes are protected; unknown layouts are left untouched. Built for 9.2.0's Home protobuf, so on
+  9.1.94 it may simply find nothing to hide (the debug log says `[SHELVES] … hid N`). Tests:
+  `Tests/HomeFeedFilter` (upstream's, minus the capture-route cases for code not ported).
+- **7-day listening chart** in the "Your listening" card (today in green, weekday initials).
+- Toasts: "Sleep timer ended" when Eevee's timer pauses music with the app open; TikTok lookup says
+  you're offline instead of failing.
+- CI run 49669002637 green (5 test suites). IPAs rebuilt into `~/VMs/windows-11/shared/ipas/`.
