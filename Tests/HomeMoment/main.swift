@@ -20,7 +20,7 @@ check(HomeMoment.streak([0, 0, 120, 300, 90, 61, 0]) == 4, "today not played yet
 check(HomeMoment.streak([600, 600, 600, 30, 600, 600, 600]) == 3, "a short day breaks the streak")
 check(HomeMoment.streak([]) == 0, "no data, no streak")
 var utc = Calendar(identifier: .gregorian); utc.timeZone = TimeZone(identifier: "UTC")!
-let noon = Date(timeIntervalSince1970: 1_765_800_000 - 1_765_800_000 % 86_400 + 43_200)
+let noon = Date(timeIntervalSince1970: 1_765_800_000)  // 2025-12-15 12:00 UTC
 check(HomeMoment.ago(noon.addingTimeInterval(-30), now: noon, calendar: utc) == "Just now", "just now")
 check(HomeMoment.ago(noon.addingTimeInterval(-12 * 60), now: noon, calendar: utc) == "12 min ago", "minutes")
 check(HomeMoment.ago(noon.addingTimeInterval(-3 * 3600), now: noon, calendar: utc) == "3 h ago", "hours, same day")
