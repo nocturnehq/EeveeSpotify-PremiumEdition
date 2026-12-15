@@ -2060,7 +2060,7 @@ private final class RecentCard: UIControl {
 // Today, this week and the week's top artist, from the on-device listening log.
 private final class StatsCard: UIView {
     static var preferredHeight: CGFloat {
-        16 + ceil(captionFont.lineHeight) + 4 + ceil(valueFont.lineHeight) + 16
+        16 + ceil(captionFont.lineHeight) + 4 + ceil(valueFont.lineHeight) + 14 + WeekBars.height + 16
     }
     private static var captionFont: UIFont { Style.font(.caption2, 11, .bold, max: 13) }
     private static var valueFont: UIFont { Style.font(.title3, 20, .bold, rounded: true, monospacedDigits: true, max: 25) }
@@ -2069,11 +2069,13 @@ private final class StatsCard: UIView {
     private let columns = (0..<3).map { _ in (icon: UIImageView(), caption: UILabel(), value: UILabel()) }
     private let dividers = (0..<2).map { _ in UIView() }
     private let empty = UILabel()
+    private let week = WeekBars()
     private var shown: ListeningSummary?
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         addSubview(glass)
+        addSubview(week)
         let specs: [(String, String, UIColor)] = [
             ("clock.fill", "TODAY", Style.green),
             ("calendar", "THIS WEEK", UIColor(red: 0.35, green: 0.62, blue: 1, alpha: 1)),
@@ -2128,6 +2130,8 @@ private final class StatsCard: UIView {
         empty.isHidden = hasData
         columns.forEach { [$0.icon, $0.caption, $0.value].forEach { $0.isHidden = !hasData } }
         dividers.forEach { $0.isHidden = !hasData }
+        week.isHidden = !hasData
+        week.update(summary.lastSevenDays)
         columns[0].value.text = Self.duration(summary.today)
         columns[1].value.text = Self.duration(summary.week)
         columns[2].value.text = summary.topArtist ?? "–"
@@ -2153,9 +2157,65 @@ private final class StatsCard: UIView {
             column.caption.frame = CGRect(x: x + pad + 16, y: 16, width: width - pad - 16, height: captionHeight)
             column.value.frame = CGRect(x: x + pad, y: 16 + captionHeight + 4, width: width - pad - 4, height: ceil(Self.valueFont.lineHeight))
             if index < dividers.count {
-                dividers[index].frame = CGRect(x: x + width, y: 14, width: 1 / UIScreen.main.scale, height: bounds.height - 28)
+                let top = 16 + captionHeight + 4 + ceil(Self.valueFont.lineHeight)
+                dividers[index].frame = CGRect(x: x + width, y: 14, width: 1 / UIScreen.main.scale, height: top - 12)
             }
             x += width
+        }
+        week.frame = CGRect(x: inset, y: bounds.height - 16 - WeekBars.height, width: usable, height: WeekBars.height)
+    }
+}
+
+// The last seven days as small bars with weekday initials; today in green.
+private final class WeekBars: UIView {
+    static let height: CGFloat = 44
+    private let bars = (0..<7).map { _ in UIView() }
+    private let labels = (0..<7).map { _ in UILabel() }
+    private var values: [Double] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isAccessibilityElement = false
+        for (bar, label) in zip(bars, labels) {
+            bar.layer.cornerRadius = 3
+            bar.layer.cornerCurve = .continuous
+            label.font = Style.font(.caption2, 10, .semibold, max: 12)
+            label.textColor = Style.tertiary
+            label.textAlignment = .center
+            addSubview(bar)
+            addSubview(label)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(_ seconds: [Double]) {
+        guard seconds != values else { return }
+        values = seconds
+        let symbols = Calendar.current.veryShortStandaloneWeekdaySymbols
+        let today = Calendar.current.component(.weekday, from: Date()) - 1
+        for (index, label) in labels.enumerated() {
+            label.text = symbols[(today - (6 - index) + 70) % 7]
+            label.textColor = index == 6 ? Style.primary : Style.tertiary
+        }
+        setNeedsLayout()
+        if window != nil { Style.spring { self.layoutIfNeeded() } }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let labelHeight: CGFloat = 13
+        let maxBar = bounds.height - labelHeight - 4
+        let peak = max(values.max() ?? 0, 600)
+        let slot = bounds.width / 7
+        let width = min(18, slot * 0.5)
+        for index in 0..<7 {
+            let value = index < values.count ? values[index] : 0
+            let height = value <= 0 ? 3 : max(4, maxBar * CGFloat(value / peak))
+            let x = slot * CGFloat(index) + (slot - width) / 2
+            bars[index].frame = CGRect(x: x, y: maxBar - height, width: width, height: height)
+            bars[index].backgroundColor = index == 6 ? Style.green : UIColor(white: 1, alpha: value > 0 ? 0.32 : 0.12)
+            labels[index].frame = CGRect(x: slot * CGFloat(index), y: bounds.height - labelHeight, width: slot, height: labelHeight)
         }
     }
 }

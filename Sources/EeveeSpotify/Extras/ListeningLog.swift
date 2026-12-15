@@ -22,6 +22,8 @@ struct ListeningSummary: Equatable {
     var week: Double
     var topArtist: String?
     var activeDays: Int
+    // Seconds played on each of the last seven days, oldest first (today last).
+    var lastSevenDays: [Double] = []
 }
 
 extension Notification.Name {
@@ -163,16 +165,18 @@ enum ListeningLog {
         var week: Double = 0
         var artists: [String: Double] = [:]
         var active = 0
+        var daily = [Double](repeating: 0, count: 7)
         for offset in 0..<7 {
             guard let date = calendar.date(byAdding: .day, value: -offset, to: today),
                   let day = days[dayFormatter.string(from: date)] else { continue }
+            daily[6 - offset] = day.seconds
             week += day.seconds
             if day.seconds >= 60 { active += 1 }
             day.artists.forEach { artists[$0.key, default: 0] += $0.value }
         }
         let top = artists.max { $0.value < $1.value }.flatMap { $0.value >= 60 ? $0.key : nil }
         return ListeningSummary(today: days[dayFormatter.string(from: today)]?.seconds ?? 0, week: week,
-                                topArtist: top, activeDays: active)
+                                topArtist: top, activeDays: active, lastSevenDays: daily)
     }
 
     // MARK: Storage

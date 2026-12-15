@@ -78,11 +78,16 @@ enum SpotifyResponsePatcher {
             return PatchResult(data: Data(), tag: .dacEmpty)
         }
         if BrowsitaSectionStripper.shouldHandle(url) {
-            if let stripped = BrowsitaSectionStripper.strip(buffer, url: url) {
-                return PatchResult(data: stripped, tag: .casitaStrip)
+            let stripped = BrowsitaSectionStripper.strip(buffer, url: url)
+            if stripped == nil { writeDebugLog("[STRIP] no-match \(url.path) size=\(buffer.count)") }
+            // Then the shelves the user chose to hide; any parse doubt keeps the feed as it is.
+            if HomeShelfSettings.enabled, HomeFeedFilter.handles(url),
+               let filtered = HomeFeedFilter.filter(stripped ?? buffer, url: url, hiddenTitles: HomeShelfSettings.hiddenTitles),
+               filtered.removed > 0 {
+                writeDebugLog("[SHELVES] \(url.path): hid \(filtered.removed), kept \(filtered.kept)")
+                return PatchResult(data: filtered.data, tag: .casitaStrip)
             }
-            writeDebugLog("[STRIP] no-match \(url.path) size=\(buffer.count)")
-            return nil
+            return stripped.map { PatchResult(data: $0, tag: .casitaStrip) }
         }
         return nil
     }

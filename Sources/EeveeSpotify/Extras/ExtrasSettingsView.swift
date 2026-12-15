@@ -5,6 +5,8 @@ struct ExtrasSettingsView: View {
     @State private var options = UserDefaults.extrasOptions
     @State private var paused = ExtrasSafety.isPaused
     @State private var confirmReset = false
+    @State private var hideShelves = UserDefaults.homeUnwantedShelvesHidden
+    @State private var hiddenShelfTitles = UserDefaults.homeHiddenShelfTitles
     @State private var didReset = false
     private let launched = ExtrasOptions.launch
 
@@ -115,6 +117,19 @@ struct ExtrasSettingsView: View {
                 footer: Text("Hides podcast and audiobook shelves and the Podcasts / Audiobooks filter pills on Home.")
             ) {
                 SettingsToggle(title: "Hide podcasts & audiobooks", icon: "mic.slash.fill", color: .red, isOn: $options.hidePodcasts)
+            }
+
+            Section(
+                header: Text("Home shelves"),
+                footer: Text("Hides Spotify's Home shelves whose heading is on your list. Your personal mixes (Daily Mix, Discover Weekly, Release Radar…) are always kept. Restart Spotify after changing this.")
+            ) {
+                SettingsToggle(title: "Hide shelves by heading", icon: "rectangle.stack.badge.minus", color: .indigo,
+                               isOn: Binding(get: { hideShelves }, set: { hideShelves = $0; UserDefaults.homeUnwantedShelvesHidden = $0 }))
+                if hideShelves {
+                    NavigationLink(destination: HomeHiddenShelfTitlesView(titles: $hiddenShelfTitles)) {
+                        Text("Hidden headings (\(hiddenShelfTitles.count))")
+                    }
+                }
             }
 
             Section(

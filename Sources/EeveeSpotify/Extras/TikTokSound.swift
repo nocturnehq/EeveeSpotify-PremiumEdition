@@ -13,6 +13,7 @@ enum TikTokSound {
             toast("Copy a TikTok link first, then tap here")
             return
         }
+        guard !Connectivity.isOffline else { return toast("You're offline: connect to find the sound") }
         toast("Finding the sound…")
         resolve(link) { query in
             DispatchQueue.main.async {

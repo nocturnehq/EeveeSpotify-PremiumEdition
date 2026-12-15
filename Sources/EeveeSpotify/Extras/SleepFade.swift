@@ -100,6 +100,9 @@ enum SleepFade {
             if !paused {
                 SpotifyPlayback.pause()
                 PremiumDiag.note("eevee sleep timer paused playback")
+                if UIApplication.shared.applicationState == .active {
+                    SponsorBlockToast.shared.show(message: "Sleep timer ended", actions: [], duration: 2.4)
+                }
             }
             return
         }
