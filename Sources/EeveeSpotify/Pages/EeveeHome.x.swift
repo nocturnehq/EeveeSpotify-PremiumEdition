@@ -1346,13 +1346,9 @@ private final class HeroCard: UIControl {
 
     @objc private func cardTapped() {
         Haptics.tap()
-        if let uri = current?.contextURI, !uri.isEmpty {
-            SpotifyNavigator.open(uri)
-        } else if let uri = current?.albumURI {
-            SpotifyNavigator.open(uri)
-        } else {
-            SpotifyNavigator.open("spotify:recently-played")
-        }
+        // Like the mini player: open the full player. The playlist/album is in the long-press menu,
+        // and offline it often can't load anyway.
+        SpotifyNavigator.open(current == nil ? "spotify:recently-played" : "spotify:now-playing")
     }
 
     @objc private func pressDown() {
