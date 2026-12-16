@@ -172,12 +172,21 @@ private enum Style {
 
     // Frames that survive a running transform (press and entrance animations scale views).
     static func place(_ view: UIView, _ frame: CGRect) {
-        let bounds = CGRect(origin: view.bounds.origin, size: frame.size)
+        // Only scroll views keep their origin (it's their scroll position). On a plain view a
+        // stray origin shifts every subview sideways, which pushed Home's cards off screen.
+        let origin = view is UIScrollView ? view.bounds.origin : .zero
+        if origin != view.bounds.origin, !loggedOrigin {
+            loggedOrigin = true
+            PremiumDiag.note("home: \(type(of: view)) had bounds origin \(view.bounds.origin), reset")
+        }
+        let bounds = CGRect(origin: origin, size: frame.size)
         if view.bounds != bounds { view.bounds = bounds }
         let center = CGPoint(x: frame.midX, y: frame.midY)
         if view.center != center { view.center = center }
     }
 }
+
+private var loggedOrigin = false
 
 private enum Haptics {
     static var enabled = true

@@ -144,6 +144,14 @@ func activateSpotifyNavigator() {
     // Internal routes don't, so say so instead of failing silently.
     SpotifyNavigator.fallback = { uri in
         let cannot = { SponsorBlockToast.shared.show(message: "Spotify can't open that here", actions: [], duration: 2.2) }
+        // Hand spotify: links straight to Spotify's own URL handler, as if iOS had opened them.
+        if uri.hasPrefix("spotify:"), let url = URL(string: uri),
+           let delegate = UIApplication.shared.delegate,
+           delegate.responds(to: #selector(UIApplicationDelegate.application(_:open:options:))) {
+            let handled = delegate.application?(UIApplication.shared, open: url, options: [:]) ?? false
+            PremiumDiag.note("navigation via app delegate \(handled ? "worked" : "refused")")
+            if handled { return }
+        }
         // Spotify answers its own scheme from iOS with a "Couldn't Open Link" alert, so only web links go out.
         guard !uri.hasPrefix("spotify:"), let url = URL(string: uri) else { return cannot() }
         UIApplication.shared.open(url, options: [:]) { opened in

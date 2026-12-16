@@ -27,7 +27,13 @@ enum GlassTabBarGeometry {
     // area under the capsule: the home indicator online, the banner (and indicator) offline.
     static func bottomInset(stockBottom: CGFloat, windowBottom: CGFloat, homeInset: CGFloat) -> CGFloat {
         let gap = gapBelow(stockBottom: stockBottom, windowBottom: windowBottom)
-        return max(0, homeInset - gap) + gap
+        return max(0, homeInset - gap) + gap + lift(gap: gap, homeInset: homeInset)
+    }
+
+    // The system capsule is ~60 pt tall and normally dips into the home-indicator area. Offline
+    // that area is Spotify's banner, which draws over it, so the bar is raised to clear it.
+    static func lift(gap: CGFloat, homeInset: CGFloat) -> CGFloat {
+        gap > homeInset ? 30 : 0
     }
 
     static func phoneFrame(in bounds: CGRect, bottomInset: CGFloat, gapBelow: CGFloat = 0) -> CGRect {

@@ -13,6 +13,7 @@ enum ExtrasSafety {
     private static let exitsKey = "eeveeExtrasEarlyExits"
     private static let pausedKey = "eeveeExtrasPaused"
     private static let v2Key = "eeveeExtrasSafetyV2"
+    private static let installKey = "eeveeExtrasInstallPath"
     private static let stableAfter: TimeInterval = 15
     private static var observer: NSObjectProtocol?
 
@@ -26,6 +27,14 @@ enum ExtrasSafety {
         if !defaults.bool(forKey: v2Key) {
             defaults.set(true, forKey: v2Key)
             resume()
+        }
+        // A new install moves the app bundle. Installing over a running Spotify kills it,
+        // which isn't a crash, and the new build deserves a fresh start anyway.
+        let installPath = Bundle.main.bundlePath
+        if defaults.string(forKey: installKey) != installPath {
+            defaults.set(installPath, forKey: installKey)
+            resume()
+            PremiumDiag.note("extras: new install, safety counter reset")
         }
         var exits = defaults.integer(forKey: exitsKey)
         exits = defaults.bool(forKey: armedKey) ? exits + 1 : 0
