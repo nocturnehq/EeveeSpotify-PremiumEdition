@@ -9,11 +9,14 @@ func check(_ condition: @autoclosure () -> Bool, _ message: String) {
 let onlineInset = GlassTabBarGeometry.bottomInset(stockBottom: 852, windowBottom: 852, homeInset: 34)
 let offlineInset = GlassTabBarGeometry.bottomInset(stockBottom: 800, windowBottom: 852, homeInset: 34)
 check(onlineInset == 34, "online keeps the home indicator inset")
-check(offlineInset == 0, "offline must leave all 49 points available for icons")
+check(offlineInset == 52, "offline: everything under the capsule (banner + indicator) is safe area")
 let online = CGRect(x: 0, y: 0, width: 393, height: 83)
 let offline = CGRect(x: 0, y: 0, width: 393, height: 49)
 check(GlassTabBarGeometry.phoneFrame(in: online, bottomInset: onlineInset) == online, "online fits its container")
-check(GlassTabBarGeometry.phoneFrame(in: offline, bottomInset: offlineInset) == offline, "offline stays above the banner")
+let offlineFrame = GlassTabBarGeometry.phoneFrame(in: offline, bottomInset: offlineInset, gapBelow: 52)
+check(offlineFrame == CGRect(x: 0, y: 0, width: 393, height: 101), "offline capsule stays on Spotify's strip, bar reaches the window bottom")
+check(!GlassTabBarGeometry.needsCompactRenderer(height: offlineFrame.height, homeInset: 34),
+      "offline uses the real system Liquid Glass bar, not the compact fallback")
 check(GlassTabBarGeometry.needsCompactRenderer(height: 49, homeInset: 34),
       "offline must use compact glass instead of compressing the system UITabBar")
 check(!GlassTabBarGeometry.needsCompactRenderer(height: 83, homeInset: 34),
@@ -38,9 +41,12 @@ for width: CGFloat in [320, 393, 430, 852] {
 check(GlassTabBarGeometry.compactItemFrames(in: offline, count: 0).isEmpty,
       "loading without tabs must not divide by zero")
 for bottom in stride(from: 800.0, through: 852.0, by: 1) {
+    let gap = GlassTabBarGeometry.gapBelow(stockBottom: bottom, windowBottom: 852)
     let inset = GlassTabBarGeometry.bottomInset(stockBottom: bottom, windowBottom: 852, homeInset: 34)
-    let frame = GlassTabBarGeometry.phoneFrame(in: CGRect(x: 0, y: 0, width: 393, height: 49 + inset), bottomInset: inset)
-    check(frame.minY == 0 && frame.maxY == 49 + inset, "transition never extends into offline strip")
+    let stock = CGRect(x: 0, y: 0, width: 393, height: 49 + max(0, 34 - gap))
+    let frame = GlassTabBarGeometry.phoneFrame(in: stock, bottomInset: inset, gapBelow: gap)
+    check(frame.minY == 0, "capsule top never moves during the transition")
+    check(frame.maxY == stock.maxY + gap, "bar always reaches the window bottom")
     check(frame.height - inset == 49, "transition retains full icon height")
 }
 check(GlassTabBarGeometry.bottomInset(stockBottom: 667, windowBottom: 667, homeInset: 0) == 0,

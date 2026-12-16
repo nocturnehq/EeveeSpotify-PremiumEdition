@@ -86,6 +86,21 @@ enum ObjCCall {
 // MARK: - Navigation
 
 struct SpotifyNavigatorGroup: HookGroup { }
+struct SpotifyLinkCaptureGroup: HookGroup { }
+
+// On 9.1.94 the URI-service providers are never asked for a dispatcher after launch, so Eevee had
+// none and every in-app link fell back to a toast. Spotify's own link dispatcher is used for every
+// native tap, so take it the first time it navigates (then call through unchanged).
+class SpotifyLinkCaptureHook: ClassHook<NSObject> {
+    typealias Group = SpotifyLinkCaptureGroup
+    static let targetName = "SPTLinkDispatcherImplementation"
+
+    @objc(navigateToURI:options:reason:completionHandler:resultHandler:)
+    func navigate(_ uri: NSURL?, options: Int, reason: AnyObject?, completionHandler: AnyObject?, resultHandler: AnyObject?) {
+        SpotifyNavigator.capture(target, via: "first navigation")
+        orig.navigate(uri, options: options, reason: reason, completionHandler: completionHandler, resultHandler: resultHandler)
+    }
+}
 
 
 class SpotifyNavigatorHook: ClassHook<NSObject> {
@@ -151,6 +166,12 @@ func activateSpotifyNavigator() {
     if hasProvider(SpotifyQuasarNavigationProviderHook.targetName) {
         SpotifyQuasarNavigationProviderGroup().activate()
         PremiumDiag.note("navigation Quasar provider hook active")
+    }
+    if let cls = NSClassFromString(SpotifyLinkCaptureHook.targetName),
+       let method = class_getInstanceMethod(cls, NSSelectorFromString("navigateToURI:options:reason:completionHandler:resultHandler:")),
+       method_getNumberOfArguments(method) == 7 {
+        SpotifyLinkCaptureGroup().activate()
+        PremiumDiag.note("navigation capture hook active")
     }
     if let cls = NSClassFromString(SpotifyNavigatorHook.targetName),
        class_getInstanceMethod(cls, NSSelectorFromString("setMainUILoaded:")) != nil {

@@ -55,8 +55,8 @@ final class GlassSystemTabBar: UITabBar, UITabBarDelegate {
         }
     }
 
-    // Offline Spotify places its 49-point strip above the offline banner. Inheriting
-    // the container's home-indicator inset leaves only 15 points for the tab items.
+    // The bar reaches the window's bottom (over the offline banner too); everything under the
+    // 49-point capsule is safe area, so the system bar lays out exactly as it does online.
     override var safeAreaInsets: UIEdgeInsets {
         var insets = super.safeAreaInsets
         if let stock, UIDevice.current.userInterfaceIdiom == .phone {
@@ -339,7 +339,9 @@ enum GlassTabBar {
         guard bounds.height > 0 else { return bounds }
         guard !ExtrasSafety.safeMode, UIDevice.current.userInterfaceIdiom == .phone,
               let window = stock.window, bounds.width >= 200 else { return stockFrame(bounds) }
-        let frame = GlassTabBarGeometry.phoneFrame(in: bounds, bottomInset: bottomInset(in: stock))
+        let bottom = stock.convert(stock.bounds, to: window).maxY
+        let gap = GlassTabBarGeometry.gapBelow(stockBottom: bottom, windowBottom: window.bounds.maxY)
+        let frame = GlassTabBarGeometry.phoneFrame(in: bounds, bottomInset: bottomInset(in: stock), gapBelow: gap)
         noteShape(stock, frame: frame, window: window)
         return frame
     }

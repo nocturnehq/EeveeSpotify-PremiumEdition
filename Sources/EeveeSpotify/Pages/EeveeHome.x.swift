@@ -1974,7 +1974,17 @@ private final class BentoHub: UIView {
     private static let rowHeight: CGFloat = 112
     private static let gap: CGFloat = 10
 
-    static func preferredHeight(for width: CGFloat) -> CGFloat { tallHeight + gap + rowHeight }
+    // Four across when each card has room for its title; otherwise two by two (large text, small phones).
+    private static func utilityColumns(_ width: CGFloat) -> Int {
+        let cell = (width - gap * 3) / 4
+        let titleWidth = ceil(("Sleep Timer" as NSString).size(withAttributes: [.font: Style.font(.subheadline, 15, .semibold, max: 18)]).width)
+        return cell - 24 >= titleWidth ? 4 : 2
+    }
+
+    static func preferredHeight(for width: CGFloat) -> CGFloat {
+        let rows: CGFloat = utilityColumns(width) == 4 ? 1 : 2
+        return tallHeight + gap + rows * rowHeight + (rows - 1) * gap
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2111,9 +2121,12 @@ private final class BentoHub: UIView {
         shuffle.frame = CGRect(x: right - 12 - shuffleSize.width, y: 12, width: shuffleSize.width, height: 30)
         shuffle.layer.cornerRadius = 15
         let y = Self.tallHeight + gap
-        let cell = (w - gap * 3) / 4
+        let columns = Self.utilityColumns(w)
+        let cell = (w - gap * CGFloat(columns - 1)) / CGFloat(columns)
         for (index, card) in [equalizer, sleep, offline, recents].enumerated() {
-            Style.place(card, CGRect(x: CGFloat(index) * (cell + gap), y: y, width: cell, height: Self.rowHeight))
+            let column = index % columns, row = index / columns
+            Style.place(card, CGRect(x: CGFloat(column) * (cell + gap), y: y + CGFloat(row) * (Self.rowHeight + gap),
+                                     width: cell, height: Self.rowHeight))
         }
     }
 }
@@ -3142,8 +3155,45 @@ private enum PageStrip {
         init(_ strip: StripView) { self.strip = strip }
     }
 
+    private static var noted = Set<String>()
+
+    private static func note(_ page: UIViewController, _ text: String) {
+        let key = NSStringFromClass(type(of: page)) + text.prefix(8)
+        guard noted.insert(key).inserted else { return }
+        PremiumDiag.note("strip \(NSStringFromClass(type(of: page)).suffix(28)): \(text)")
+    }
+
+    // The page's main vertical list: the largest scroll view spanning the page, searched deep
+    // (playlist pages nest it in child controllers). Horizontal shelves are skipped.
+    private static func mainList(in root: UIView) -> UIScrollView? {
+        var best: UIScrollView?
+        var level = [root]
+        for _ in 0..<10 where !level.isEmpty {
+            var next: [UIView] = []
+            for view in level {
+                for sub in view.subviews where !sub.isHidden && sub.alpha > 0.01 {
+                    if let scroll = sub as? UIScrollView, !(scroll is UITextView),
+                       scroll.bounds.width >= root.bounds.width * 0.9, scroll.bounds.height >= root.bounds.height * 0.5,
+                       scroll.contentSize.width <= scroll.bounds.width + 1 {
+                        if best == nil || scroll.bounds.height > best!.bounds.height { best = scroll }
+                        continue
+                    }
+                    next.append(sub)
+                }
+            }
+            if best != nil { break }
+            level = next
+        }
+        return best
+    }
+
     static func install(in page: UIViewController, make: () -> StripView) {
-        guard let root = page.viewIfLoaded, let list = HomeGradient.list(in: root), list.bounds.width > 0 else { return }
+        guard let root = page.viewIfLoaded, root.window != nil, root.bounds.width > 0 else { return }
+        guard let list = mainList(in: root) ?? HomeGradient.list(in: root), list.bounds.width > 0 else {
+            if root.bounds.height > 300 { note(page, "no list found") }
+            return
+        }
+        note(page, "installed in \(NSStringFromClass(type(of: list)).suffix(40))")
         let state: State
         if let existing = objc_getAssociatedObject(page, &key) as? State {
             state = existing
