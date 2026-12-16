@@ -6,6 +6,8 @@ struct ExtrasSettingsView: View {
     @State private var paused = ExtrasSafety.isPaused
     @State private var confirmReset = false
     @State private var hideShelves = UserDefaults.homeUnwantedShelvesHidden
+    @State private var searchHorizon = PageStripSettings.searchHorizon
+    @State private var playlistCrate = PageStripSettings.playlistCrate
     @State private var hiddenShelfTitles = UserDefaults.homeHiddenShelfTitles
     @State private var didReset = false
     private let launched = ExtrasOptions.launch
@@ -117,6 +119,16 @@ struct ExtrasSettingsView: View {
                 footer: Text("Hides podcast and audiobook shelves and the Podcasts / Audiobooks filter pills on Home.")
             ) {
                 SettingsToggle(title: "Hide podcasts & audiobooks", icon: "mic.slash.fill", color: .red, isOn: $options.hidePodcasts)
+            }
+
+            Section(
+                header: Text("Search & playlists"),
+                footer: Text("Era & genre explorer above Search, and a sound deck (Normal, Slowed, Sped up, Bass boost) above playlists. Restart Spotify after changing this.")
+            ) {
+                SettingsToggle(title: "Era & genre explorer on Search", icon: "clock.arrow.circlepath", color: .orange,
+                               isOn: Binding(get: { searchHorizon }, set: { searchHorizon = $0; PageStripSettings.searchHorizon = $0 }))
+                SettingsToggle(title: "Sound deck on playlists", icon: "slider.horizontal.3", color: .pink,
+                               isOn: Binding(get: { playlistCrate }, set: { playlistCrate = $0; PageStripSettings.playlistCrate = $0 }))
             }
 
             Section(

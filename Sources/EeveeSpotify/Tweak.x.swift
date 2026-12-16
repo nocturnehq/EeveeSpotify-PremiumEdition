@@ -185,6 +185,7 @@ struct EeveeSpotify: Tweak {
             // Speed & pitch and the equalizer (ported from upstream 7.5.1); must be in before Spotify's audio starts.
             activateSpeedPitch()
             activateEeveeHome()
+            activateEeveeStrips()
             DataProbe.start()  // temporary, read-only (see DataProbe.swift)
             ScreenFacts.start()
             SleepFade.activate()

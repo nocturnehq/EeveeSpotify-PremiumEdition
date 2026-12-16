@@ -1885,9 +1885,7 @@ private final class SoundBarsView: UIView {
 // Vibe Tuner: Chill / Discovery / Hype. Each stop sets the real speed and equalizer engines
 // (slowed + warm, untouched, sped up + punchy); Discovery puts your own equalizer back.
 private final class VibeTuner: UIView {
-    enum Vibe: Int { case chill, discovery, hype }
-    @UserDefault(key: "eeveeVibe", defaultValue: 1) private static var stored: Int
-    @UserDefault(key: "eeveeVibeSavedEqualizer", defaultValue: Data()) private static var savedEqualizer: Data
+    // Slider stops 0/1/2 are SoundMode slowed/normal/spedUp (same raw values).
 
     private let slider = UISlider()
     private let labels = ["Chill", "Discovery", "Hype"].map { text -> UILabel in
@@ -1922,51 +1920,27 @@ private final class VibeTuner: UIView {
         caption.font = Style.font(.caption2, 11, .regular, max: 13)
     }
 
-    private static var current: Vibe { Vibe(rawValue: stored) ?? .discovery }
-
     func refresh() {
-        let vibe = Self.current
-        if !slider.isTracking { slider.value = Float(vibe.rawValue) }
+        let mode = SoundMode.current
+        let stop = mode == .bass ? nil : mode.rawValue
+        if !slider.isTracking, let stop { slider.value = Float(stop) }
         for (index, label) in labels.enumerated() {
-            label.textColor = index == vibe.rawValue ? Style.primary : Style.tertiary
+            label.textColor = index == stop ? Style.primary : Style.tertiary
         }
-        caption.text = SpeedPitch.speedAvailable ? "Tunes speed and EQ of what's playing" : "Tunes the equalizer of what's playing"
-        accessibilityValue = labels[vibe.rawValue].text
+        caption.text = mode == .bass ? "Bass boost is on (set from a playlist)"
+            : SpeedPitch.speedAvailable ? "Tunes speed and EQ of what's playing" : "Tunes the equalizer of what's playing"
+        accessibilityValue = stop.map { labels[$0].text } ?? "Bass boost"
     }
 
     @objc private func moved() {
         let stop = Int(slider.value.rounded())
-        if stop != Self.stored { Haptics.tap(); Self.apply(Vibe(rawValue: stop) ?? .discovery) }
+        if stop != SoundMode.current.rawValue, let mode = SoundMode(rawValue: stop) { Haptics.tap(); SoundMode.apply(mode) }
         refresh()
     }
 
     @objc private func released() {
-        Style.spring { self.slider.setValue(Float(Self.stored), animated: true) }
-    }
-
-    private static func apply(_ vibe: Vibe) {
-        let previous = current
-        stored = vibe.rawValue
-        // Keep the user's own equalizer while a vibe is on, and give it back on Discovery.
-        if previous == .discovery, vibe != .discovery {
-            savedEqualizer = (try? JSONEncoder().encode(UserDefaults.equalizerOptions)) ?? Data()
-        }
-        var eq = UserDefaults.equalizerOptions
-        switch vibe {
-        case .chill:
-            eq.enabled = true
-            eq.gains = Equalizer.presets.first { $0.key == "warm" }?.gains ?? eq.gains
-            if SpeedPitch.speedAvailable { SpeedPitch.speed = SpeedPitch.snapped(0.9) }
-        case .hype:
-            eq.enabled = true
-            eq.gains = Equalizer.presets.first { $0.key == "electronic" }?.gains ?? eq.gains
-            if SpeedPitch.speedAvailable { SpeedPitch.speed = SpeedPitch.snapped(1.1) }
-        case .discovery:
-            if let saved = try? JSONDecoder().decode(EqualizerOptions.self, from: savedEqualizer) { eq = saved }
-            if SpeedPitch.speedAvailable { SpeedPitch.speed = 1 }
-        }
-        UserDefaults.equalizerOptions = eq
-        Equalizer.apply(eq)
+        let stop = SoundMode.current == .bass ? 1 : SoundMode.current.rawValue
+        Style.spring { self.slider.setValue(Float(stop), animated: true) }
     }
 
     override func layoutSubviews() {
@@ -3091,4 +3065,532 @@ private final class WeekBars: UIView {
             labels[index].frame = CGRect(x: slot * CGFloat(index), y: bounds.height - labelHeight, width: slot, height: labelHeight)
         }
     }
+}
+
+// MARK: - Sound modes (shared by Vibe Tuner and the playlist Sonic Crate)
+
+// Each mode sets the real speed and equalizer engines. Normal puts the user's own equalizer back.
+enum SoundMode: Int, CaseIterable {
+    case slowed = 0, normal = 1, spedUp = 2, bass = 3
+
+    @UserDefault(key: "eeveeVibe", defaultValue: 1) private static var stored: Int
+    @UserDefault(key: "eeveeVibeSavedEqualizer", defaultValue: Data()) private static var savedEqualizer: Data
+
+    static var current: SoundMode { SoundMode(rawValue: stored) ?? .normal }
+
+    var title: String {
+        switch self {
+        case .slowed: return "Slowed"
+        case .normal: return "Normal"
+        case .spedUp: return "Sped up"
+        case .bass: return "Bass boost"
+        }
+    }
+
+    static func apply(_ mode: SoundMode) {
+        let previous = current
+        guard mode != previous else { return }
+        stored = mode.rawValue
+        // Keep the user's own equalizer while a mode is on, and give it back on Normal.
+        if previous == .normal {
+            savedEqualizer = (try? JSONEncoder().encode(UserDefaults.equalizerOptions)) ?? Data()
+        }
+        var eq = UserDefaults.equalizerOptions
+        func preset(_ key: String) -> [Double] { Equalizer.presets.first { $0.key == key }?.gains ?? eq.gains }
+        let speed: Double
+        switch mode {
+        case .slowed: eq.enabled = true; eq.gains = preset("warm"); speed = 0.9
+        case .spedUp: eq.enabled = true; eq.gains = preset("electronic"); speed = 1.1
+        case .bass: eq.enabled = true; eq.gains = preset("bass"); speed = 1
+        case .normal:
+            if let saved = try? JSONDecoder().decode(EqualizerOptions.self, from: savedEqualizer) { eq = saved }
+            speed = 1
+        }
+        if SpeedPitch.speedAvailable { SpeedPitch.speed = SpeedPitch.snapped(speed) }
+        UserDefaults.equalizerOptions = eq
+        Equalizer.apply(eq)
+    }
+}
+
+// MARK: - Page strips (Search: Era & Genre Horizon; playlists: Sonic Crate)
+
+struct EeveeStripsGroup: HookGroup {}
+
+enum PageStripSettings {
+    @UserDefault(key: "eeveeSearchHorizon", defaultValue: true) static var searchHorizon: Bool
+    @UserDefault(key: "eeveePlaylistCrate", defaultValue: true) static var playlistCrate: Bool
+}
+
+private class StripView: UIView {
+    var onHeightChange: (() -> Void)?
+    func preferredHeight(for width: CGFloat) -> CGFloat { 0 }
+}
+
+// Puts a strip above a Spotify page's list, the same way Eevee Home sits above the Home feed:
+// extra top inset, our view in the inset area, re-applied whenever Spotify resets the inset.
+private enum PageStrip {
+    private static var key: UInt8 = 0
+
+    private final class State {
+        let strip: StripView
+        weak var list: UIScrollView?
+        var applied: CGFloat = 0
+        var expected: CGFloat?
+        var applying = false
+        var scrolled = false
+        var watch: NSKeyValueObservation?
+        init(_ strip: StripView) { self.strip = strip }
+    }
+
+    static func install(in page: UIViewController, make: () -> StripView) {
+        guard let root = page.viewIfLoaded, let list = HomeGradient.list(in: root), list.bounds.width > 0 else { return }
+        let state: State
+        if let existing = objc_getAssociatedObject(page, &key) as? State {
+            state = existing
+        } else {
+            state = State(make())
+            objc_setAssociatedObject(page, &key, state, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+        }
+        if state.list !== list {
+            state.list = list
+            state.watch = list.observe(\.contentInset, options: [.new]) { [weak state] list, _ in
+                guard let state else { return }
+                apply(state, to: list, adjustOffset: false)
+            }
+            state.strip.onHeightChange = { [weak state, weak list] in
+                guard let state, let list else { return }
+                apply(state, to: list)
+            }
+        }
+        apply(state, to: list)
+    }
+
+    private static func apply(_ state: State, to list: UIScrollView, adjustOffset: Bool = true) {
+        guard !state.applying else { return }
+        state.applying = true
+        defer { state.applying = false }
+        let height = state.strip.preferredHeight(for: list.bounds.width)
+        let current = list.contentInset.top
+        let base = state.expected == current ? current - state.applied : current
+        let wanted = base + height
+        if current != wanted {
+            let atTop = list.contentOffset.y <= -list.adjustedContentInset.top + 2
+            list.contentInset.top = wanted
+            if adjustOffset, atTop || !state.scrolled {
+                list.contentOffset.y = -list.adjustedContentInset.top
+                state.scrolled = true
+            }
+        }
+        state.applied = height
+        state.expected = wanted
+        if state.strip.superview !== list {
+            state.strip.layer.zPosition = 5
+            list.addSubview(state.strip)
+        }
+        let frame = CGRect(x: 0, y: -height, width: list.bounds.width, height: height)
+        if state.strip.frame != frame { state.strip.frame = frame }
+    }
+}
+
+private func sectionLabel(_ text: String) -> UILabel {
+    let label = UILabel()
+    label.text = text
+    label.font = Style.font(.headline, 17, .bold, max: 21)
+    label.textColor = Style.primary
+    return label
+}
+
+private func openSearch(_ base: String, era: SearchHorizonQueries.Era?) {
+    let year = Calendar.current.component(.year, from: Date())
+    guard let uri = SearchHorizonQueries.uri(for: SearchHorizonQueries.query(base, era: era, currentYear: year)) else { return }
+    Haptics.tap()
+    SpotifyNavigator.open(uri)
+}
+
+// MARK: Era & Genre Horizon
+
+private final class EraHorizonStrip: StripView, UITextFieldDelegate {
+    private let eraTitle = sectionLabel("Decades")
+    private let eraCaption = UILabel()
+    private let timeline = UIView()
+    private let line = UIView()
+    private var eraButtons: [UIButton] = []
+    private let genreTitle = sectionLabel("Genre geography")
+    private let genreScroll = UIScrollView()
+    private var genreCards: [UIControl] = []
+    private let soundTitle = sectionLabel("Sound")
+    private let soundScroll = UIScrollView()
+    private var soundChips: [UIButton] = []
+    private let lyricTitle = sectionLabel("Lyric finder")
+    private let lyricGlass = makeGlass(radius: 14)
+    private let lyricField = UITextField()
+    private var era: SearchHorizonQueries.Era?
+
+    private static let cardSize = CGSize(width: 132, height: 128)
+    private static let palettes: [(UIColor, UIColor, String)] = [
+        (UIColor(red: 0.85, green: 0.45, blue: 0.30, alpha: 1), UIColor(red: 0.30, green: 0.22, blue: 0.40, alpha: 1), "guitars"),
+        (UIColor(red: 0.95, green: 0.35, blue: 0.65, alpha: 1), UIColor(red: 0.25, green: 0.15, blue: 0.55, alpha: 1), "sun.horizon.fill"),
+        (UIColor(red: 0.45, green: 0.65, blue: 0.75, alpha: 1), UIColor(red: 0.20, green: 0.26, blue: 0.36, alpha: 1), "cloud.rain.fill"),
+        (UIColor(red: 0.55, green: 0.35, blue: 0.95, alpha: 1), UIColor(red: 0.12, green: 0.10, blue: 0.30, alpha: 1), "waveform"),
+        (UIColor(red: 0.90, green: 0.25, blue: 0.25, alpha: 1), UIColor(red: 0.18, green: 0.08, blue: 0.10, alpha: 1), "car.fill"),
+        (UIColor(red: 0.30, green: 0.90, blue: 0.80, alpha: 1), UIColor(red: 0.35, green: 0.15, blue: 0.60, alpha: 1), "sparkles"),
+    ]
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        [eraTitle, eraCaption, timeline, genreTitle, genreScroll, soundTitle, soundScroll, lyricTitle, lyricGlass, lyricField].forEach(addSubview)
+        eraCaption.font = Style.font(.caption1, 12, .regular, max: 14)
+        eraCaption.textColor = Style.secondary
+        line.backgroundColor = Style.hairline
+        timeline.addSubview(line)
+        eraButtons = SearchHorizonQueries.eras.enumerated().map { index, era in
+            let button = UIButton(type: .system)
+            button.tag = index
+            button.setTitle(era.title, for: .normal)
+            button.titleLabel?.font = Style.font(.caption1, 12, .semibold, max: 14)
+            button.addTarget(self, action: #selector(eraTapped(_:)), for: .touchUpInside)
+            timeline.addSubview(button)
+            return button
+        }
+        for scroll in [genreScroll, soundScroll] {
+            scroll.showsHorizontalScrollIndicator = false
+            scroll.alwaysBounceHorizontal = true
+            scroll.clipsToBounds = false
+        }
+        genreCards = SearchHorizonQueries.genres.enumerated().map { index, genre in
+            let card = makeGenreCard(genre, palette: Self.palettes[index % Self.palettes.count])
+            card.tag = index
+            card.addTarget(self, action: #selector(genreTapped(_:)), for: .touchUpInside)
+            genreScroll.addSubview(card)
+            return card
+        }
+        soundChips = SearchHorizonQueries.sounds.enumerated().map { index, sound in
+            let chip = UIButton(type: .system)
+            chip.tag = index
+            chip.setTitle(sound, for: .normal)
+            chip.setTitleColor(Style.primary, for: .normal)
+            chip.titleLabel?.font = Style.font(.footnote, 13, .medium, max: 16)
+            chip.backgroundColor = UIColor(white: 1, alpha: 0.10)
+            chip.layer.borderWidth = 0.75
+            chip.layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
+            chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
+            chip.addTarget(self, action: #selector(soundTapped(_:)), for: .touchUpInside)
+            soundScroll.addSubview(chip)
+            return chip
+        }
+        lyricField.attributedPlaceholder = NSAttributedString(string: "Type a line you remember…", attributes: [.foregroundColor: Style.tertiary])
+        lyricField.textColor = Style.primary
+        lyricField.font = Style.font(.body, 16, .regular, max: 20)
+        lyricField.returnKeyType = .search
+        lyricField.clearButtonMode = .whileEditing
+        lyricField.leftView = UIImageView(image: Style.symbol("text.quote", 15, .semibold))
+        lyricField.leftView?.tintColor = Style.tertiary
+        lyricField.leftView?.contentMode = .center
+        lyricField.leftView?.frame = CGRect(x: 0, y: 0, width: 38, height: 44)
+        lyricField.leftViewMode = .always
+        lyricField.delegate = self
+        refreshEra()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func makeGenreCard(_ genre: SearchHorizonQueries.Genre, palette: (UIColor, UIColor, String)) -> UIControl {
+        let card = UIControl()
+        card.layer.cornerRadius = 16
+        card.layer.cornerCurve = .continuous
+        card.clipsToBounds = true
+        card.layer.borderWidth = 0.75
+        card.layer.borderColor = UIColor(white: 1, alpha: 0.14).cgColor
+        let art = CAGradientLayer()
+        art.colors = [palette.0.cgColor, palette.1.cgColor]
+        art.startPoint = CGPoint(x: 0, y: 0)
+        art.endPoint = CGPoint(x: 1, y: 1)
+        art.frame = CGRect(origin: .zero, size: Self.cardSize)
+        card.layer.addSublayer(art)
+        let glyph = UIImageView(image: Style.symbol(palette.2, 26, .semibold))
+        glyph.tintColor = UIColor(white: 1, alpha: 0.9)
+        glyph.frame = CGRect(x: 12, y: 12, width: 34, height: 34)
+        glyph.contentMode = .center
+        let title = UILabel()
+        title.text = genre.title
+        title.numberOfLines = 2
+        title.font = Style.font(.footnote, 14, .bold, max: 16)
+        title.textColor = .white
+        let tags = UILabel()
+        tags.text = genre.tags
+        tags.font = Style.font(.caption2, 11, .regular, max: 13)
+        tags.textColor = UIColor(white: 1, alpha: 0.75)
+        let w = Self.cardSize.width - 24
+        tags.frame = CGRect(x: 12, y: Self.cardSize.height - 12 - 14, width: w, height: 14)
+        let titleHeight = ceil(title.sizeThatFits(CGSize(width: w, height: 60)).height)
+        title.frame = CGRect(x: 12, y: tags.frame.minY - 2 - titleHeight, width: w, height: titleHeight)
+        [glyph, title, tags].forEach { $0.isUserInteractionEnabled = false; card.addSubview($0) }
+        card.isAccessibilityElement = true
+        card.accessibilityLabel = "\(genre.title), \(genre.tags)"
+        card.accessibilityTraits = .button
+        return card
+    }
+
+    private func refreshEra() {
+        for (index, button) in eraButtons.enumerated() {
+            let selected = era == SearchHorizonQueries.eras[index]
+            button.setTitleColor(selected ? .black : Style.secondary, for: .normal)
+            button.backgroundColor = selected ? Style.primary : UIColor(white: 1, alpha: 0.08)
+            button.accessibilityTraits = selected ? [.button, .selected] : .button
+        }
+        eraCaption.text = era.map { "Genres, sounds and lyrics below search the \($0.title). Tap again to clear." }
+            ?? "Pick an era to narrow everything below."
+    }
+
+    @objc private func eraTapped(_ sender: UIButton) {
+        Haptics.tap()
+        let picked = SearchHorizonQueries.eras[sender.tag]
+        era = era == picked ? nil : picked
+        Style.spring { self.refreshEra() }
+    }
+
+    @objc private func genreTapped(_ sender: UIControl) { openSearch(SearchHorizonQueries.genres[sender.tag].query, era: era) }
+    @objc private func soundTapped(_ sender: UIButton) { openSearch(SearchHorizonQueries.sounds[sender.tag], era: era) }
+
+    func textFieldShouldReturn(_ textField: UITextField) -> Bool {
+        let text = textField.text ?? ""
+        guard !text.trimmingCharacters(in: .whitespaces).isEmpty else { return false }
+        textField.resignFirstResponder()
+        openSearch(text, era: era)
+        return true
+    }
+
+    private var titleHeight: CGFloat { ceil(Style.font(.headline, 17, .bold, max: 21).lineHeight) }
+    private var captionHeight: CGFloat { ceil(Style.font(.caption1, 12, .regular, max: 14).lineHeight) }
+
+    override func preferredHeight(for width: CGFloat) -> CGFloat {
+        let t = titleHeight
+        return 8 + t + 2 + captionHeight + 10 + 34 + 22 + t + 10 + Self.cardSize.height + 22 + t + 10 + 34 + 22 + t + 10 + 44 + 24
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let m = Style.margin, w = bounds.width - m * 2, t = titleHeight
+        var y: CGFloat = 8
+        eraTitle.frame = CGRect(x: m, y: y, width: w, height: t); y += t + 2
+        eraCaption.frame = CGRect(x: m, y: y, width: w, height: captionHeight); y += captionHeight + 10
+        timeline.frame = CGRect(x: m, y: y, width: w, height: 34)
+        line.frame = CGRect(x: 0, y: 16.5, width: w, height: 1)
+        let gap: CGFloat = 6
+        let pill = (w - gap * CGFloat(eraButtons.count - 1)) / CGFloat(eraButtons.count)
+        for (index, button) in eraButtons.enumerated() {
+            button.frame = CGRect(x: CGFloat(index) * (pill + gap), y: 0, width: pill, height: 34)
+            button.layer.cornerRadius = 17
+        }
+        y += 34 + 22
+        genreTitle.frame = CGRect(x: m, y: y, width: w, height: t); y += t + 10
+        genreScroll.frame = CGRect(x: 0, y: y, width: bounds.width, height: Self.cardSize.height)
+        var x = m
+        for card in genreCards {
+            card.frame = CGRect(origin: CGPoint(x: x, y: 0), size: Self.cardSize)
+            x += Self.cardSize.width + 10
+        }
+        genreScroll.contentSize = CGSize(width: x - 10 + m, height: Self.cardSize.height)
+        y += Self.cardSize.height + 22
+        soundTitle.frame = CGRect(x: m, y: y, width: w, height: t); y += t + 10
+        soundScroll.frame = CGRect(x: 0, y: y, width: bounds.width, height: 34)
+        x = m
+        for chip in soundChips {
+            let size = chip.sizeThatFits(CGSize(width: 300, height: 34))
+            chip.frame = CGRect(x: x, y: 0, width: size.width, height: 34)
+            chip.layer.cornerRadius = 17
+            x += size.width + 8
+        }
+        soundScroll.contentSize = CGSize(width: x - 8 + m, height: 34)
+        y += 34 + 22
+        lyricTitle.frame = CGRect(x: m, y: y, width: w, height: t); y += t + 10
+        lyricGlass.frame = CGRect(x: m, y: y, width: w, height: 44)
+        lyricField.frame = lyricGlass.frame.insetBy(dx: 2, dy: 0)
+    }
+}
+
+// MARK: Sonic Crate
+
+private final class SonicCrateStrip: StripView {
+    private let glass = makeGlass(radius: 22)
+    private let caption = UILabel()
+    private var pills: [UIButton] = []
+    private let selection = UIView()
+    private let art = UIImageView()
+    private let title = UILabel()
+    private let artist = UILabel()
+    private let waveform = WaveformView()
+    private let play = UIButton(type: .system)
+    private var ticker: Timer?
+    private var hasTrack = false
+    private var artURL: URL?
+
+    private static let modes: [SoundMode] = [.normal, .slowed, .spedUp, .bass]
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        addSubview(glass)
+        caption.text = "SOUND"
+        caption.font = Style.font(.caption2, 11, .bold, max: 13)
+        caption.textColor = Style.tertiary
+        addSubview(caption)
+        selection.backgroundColor = UIColor(white: 1, alpha: 0.9)
+        addSubview(selection)
+        pills = Self.modes.enumerated().map { index, mode in
+            let button = UIButton(type: .system)
+            button.tag = index
+            button.setTitle(mode.title, for: .normal)
+            button.titleLabel?.font = Style.font(.footnote, 13, .semibold, max: 15)
+            button.titleLabel?.adjustsFontSizeToFitWidth = true
+            button.addTarget(self, action: #selector(modeTapped(_:)), for: .touchUpInside)
+            addSubview(button)
+            return button
+        }
+        art.contentMode = .scaleAspectFill
+        art.clipsToBounds = true
+        art.layer.cornerRadius = 8
+        art.backgroundColor = UIColor(white: 1, alpha: 0.08)
+        title.font = Style.font(.subheadline, 15, .semibold, max: 18)
+        title.textColor = Style.primary
+        artist.font = Style.font(.caption1, 12, .regular, max: 14)
+        artist.textColor = Style.secondary
+        play.tintColor = Style.primary
+        play.addTarget(self, action: #selector(playTapped), for: .touchUpInside)
+        [art, title, artist, waveform, play].forEach(addSubview)
+        refresh()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func didMoveToWindow() {
+        super.didMoveToWindow()
+        ticker?.invalidate()
+        ticker = nil
+        guard window != nil else { return }
+        refresh()
+        let tick = Timer(timeInterval: 1, repeats: true) { [weak self] timer in
+            guard let self else { timer.invalidate(); return }
+            self.refresh()
+        }
+        tick.tolerance = 0.3
+        RunLoop.main.add(tick, forMode: .common)
+        ticker = tick
+    }
+
+    private func refresh() {
+        let mode = SoundMode.current
+        for (index, button) in pills.enumerated() {
+            let on = Self.modes[index] == mode
+            button.setTitleColor(on ? .black : Style.secondary, for: .normal)
+            button.accessibilityTraits = on ? [.button, .selected] : .button
+        }
+        setNeedsLayout()
+
+        let info = SpotifyPlayback.info
+        let nowHasTrack = info != nil
+        if nowHasTrack != hasTrack {
+            hasTrack = nowHasTrack
+            onHeightChange?()
+        }
+        [art, title, artist, waveform, play].forEach { $0.isHidden = !nowHasTrack }
+        guard let info else { return }
+        title.text = info.title
+        artist.text = info.artist
+        waveform.seed(info.trackURI ?? info.title)
+        if let timing = SpotifyPlayback.timing, timing.duration > 0 {
+            waveform.set(progress: CGFloat(timing.position / timing.duration))
+        }
+        play.setImage(Style.symbol(info.isPaused ? "play.fill" : "pause.fill", 18, .bold), for: .normal)
+        play.accessibilityLabel = info.isPaused ? "Play" : "Pause"
+        let url = SpotifyPlayback.lockScreenArtwork == nil ? info.artworkURL : nil
+        if let image = SpotifyPlayback.lockScreenArtwork {
+            if art.image !== image { art.image = image }
+        } else if url != artURL {
+            artURL = url
+            art.image = nil
+            if let url {
+                ArtworkCache.load(url) { [weak self] image in
+                    guard let self, self.artURL == url else { return }
+                    self.art.image = image
+                }
+            }
+        }
+    }
+
+    @objc private func modeTapped(_ sender: UIButton) {
+        Haptics.tap()
+        SoundMode.apply(Self.modes[sender.tag])
+        Style.spring { self.refresh(); self.layoutIfNeeded() }
+    }
+
+    @objc private func playTapped() {
+        Haptics.tap()
+        SpotifyPlayback.togglePause()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.refresh() }
+    }
+
+    override func preferredHeight(for width: CGFloat) -> CGFloat {
+        8 + 12 + 14 + 8 + 34 + (hasTrack ? 12 + 44 : 0) + 12 + 12
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let m = Style.margin
+        glass.frame = CGRect(x: m, y: 8, width: bounds.width - m * 2, height: bounds.height - 20)
+        let pad: CGFloat = 12
+        let x = glass.frame.minX + pad, w = glass.frame.width - pad * 2
+        caption.frame = CGRect(x: x, y: glass.frame.minY + 12, width: w, height: 14)
+        let pillY = caption.frame.maxY + 8
+        let pillW = w / CGFloat(pills.count)
+        for (index, pill) in pills.enumerated() {
+            pill.frame = CGRect(x: x + CGFloat(index) * pillW, y: pillY, width: pillW, height: 34)
+        }
+        if let index = Self.modes.firstIndex(of: SoundMode.current) {
+            selection.frame = pills[index].frame.insetBy(dx: 2, dy: 1)
+            selection.layer.cornerRadius = selection.frame.height / 2
+        }
+        let rowY = pillY + 34 + 12
+        art.frame = CGRect(x: x, y: rowY, width: 44, height: 44)
+        play.frame = CGRect(x: x + w - 40, y: rowY + 2, width: 40, height: 40)
+        let textX = art.frame.maxX + 10
+        let textW = play.frame.minX - 8 - textX
+        title.frame = CGRect(x: textX, y: rowY, width: textW, height: 18)
+        artist.frame = CGRect(x: textX, y: rowY + 18, width: textW / 2, height: 15)
+        waveform.frame = CGRect(x: textX + textW / 2 + 4, y: rowY + 18, width: textW / 2 - 4, height: 18)
+    }
+}
+
+// MARK: Hooks
+
+class SearchHorizonHook: ClassHook<UIViewController> {
+    typealias Group = EeveeStripsGroup
+    static let targetName = "_TtC21Browse_BrowsePageImpl24BrowsePageViewController"
+
+    func viewDidLayoutSubviews() {
+        orig.viewDidLayoutSubviews()
+        guard PageStripSettings.searchHorizon else { return }
+        PageStrip.install(in: target) { EraHorizonStrip() }
+    }
+}
+
+class PlaylistCrateHook: ClassHook<UIViewController> {
+    typealias Group = EeveeStripsGroup
+    static let targetName = "_TtC35ListUXPlatform_FreeTierPlaylistImpl17FTPViewController"
+
+    func viewDidLayoutSubviews() {
+        orig.viewDidLayoutSubviews()
+        guard PageStripSettings.playlistCrate else { return }
+        PageStrip.install(in: target) { SonicCrateStrip() }
+    }
+}
+
+func activateEeveeStrips() {
+    guard PageStripSettings.searchHorizon || PageStripSettings.playlistCrate else { return }
+    let missing = [SearchHorizonHook.targetName, PlaylistCrateHook.targetName].filter { NSClassFromString($0) == nil }
+    guard missing.isEmpty else {
+        PremiumDiag.note("eevee strips skipped, missing " + missing.joined(separator: ", "))
+        return
+    }
+    EeveeStripsGroup().activate()
+    PremiumDiag.note("eevee strips active")
 }
