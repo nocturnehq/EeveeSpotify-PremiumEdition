@@ -146,3 +146,17 @@ Branch `overnight-home-qol` on top of `fix/polish2-device-issues`, all pushed. L
   "Builds and checks" for why.
 - **Untested on device:** everything from tonight. Highest risk: speed & pitch/equalizer audio rebinding
   on 9.1.94 (safe mode catches a crash loop) and whether 9.1.94's Home feed matches the shelf filter.
+
+## Home redesign v3 (from the user's mockup, 2026-12-16)
+
+Built: sky backdrop (drawn in code, time of day), lighter frosted glass, greeting pill with Search and
+Settings, full player card (two-line title, waveform progress, centred transport, AirPlay output pill,
+UP NEXT strip from Spotify's `nextTracks`), bento hub (TikTok Sound, Speed slider, Liked Songs,
+Equalizer curve + preset, Sleep ring, Downloads, Recents mosaic). CI run 49732403210.
+
+Not built, on purpose: Vibe Tuner (no way to steer Spotify's mix; replaced by a real Speed slider),
+"hum to identify" (needs ShazamKit entitlements a sideloaded app can't get; paste-link only),
+Liked count / "42.8 GB saved" / Shuffle Mood (no data or play API reachable), renaming Spotify's
+filter chips and tab bar or adding AI DJ / Live tabs (Spotify's own UI), hiding the mini player (risky
+blind; separate change), notifications bell (no route). The waveform shape is decorative (seeded per
+track); Spotify exposes no real waveform.
