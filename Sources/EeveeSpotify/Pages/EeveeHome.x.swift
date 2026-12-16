@@ -1422,45 +1422,92 @@ private final class HeroCard: UIControl {
 private final class SkyBackdrop: UIView {
     static let overhang: CGFloat = 900
     private let sky = CAGradientLayer()
-    private let ridges = (0..<3).map { _ in CAShapeLayer() }
-    private let mist = CAGradientLayer()
+    private let sun = CAGradientLayer()
+    private let ridges = (0..<5).map { _ in CAShapeLayer() }
+    private let mists = (0..<5).map { _ in CAGradientLayer() }
     private let fade = CAGradientLayer()
     private var moment: HomeMoment.Kind?
+    private var haze = UIColor.gray
+    private var near = UIColor.black
 
     override init(frame: CGRect) {
         super.init(frame: frame)
         isUserInteractionEnabled = false
         isAccessibilityElement = false
         layer.addSublayer(sky)
-        ridges.forEach { layer.addSublayer($0) }
-        layer.addSublayer(mist)
+        sun.type = .radial
+        sun.startPoint = CGPoint(x: 0.5, y: 0.5)
+        sun.endPoint = CGPoint(x: 1, y: 1)
+        layer.addSublayer(sun)
+        // Far ridges first; a band of mist sits on top of each so the valleys look foggy.
+        for (ridge, mist) in zip(ridges, mists) {
+            layer.addSublayer(ridge)
+            layer.addSublayer(mist)
+        }
         // Transparent at the bottom so the feed's own background takes over without a seam.
         fade.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
-        fade.locations = [0, 0.78, 1]
+        fade.locations = [0, 0.8, 1]
         layer.mask = fade
         set(HomeMoment(hour: Calendar.current.component(.hour, from: Date())))
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
+    private static func rgb(_ r: CGFloat, _ g: CGFloat, _ b: CGFloat) -> UIColor { UIColor(red: r, green: g, blue: b, alpha: 1) }
+
+    private static func mix(_ a: UIColor, _ b: UIColor, _ t: CGFloat) -> UIColor {
+        var (r1, g1, b1, a1): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        var (r2, g2, b2, a2): (CGFloat, CGFloat, CGFloat, CGFloat) = (0, 0, 0, 0)
+        a.getRed(&r1, green: &g1, blue: &b1, alpha: &a1)
+        b.getRed(&r2, green: &g2, blue: &b2, alpha: &a2)
+        return UIColor(red: r1 + (r2 - r1) * t, green: g1 + (g2 - g1) * t, blue: b1 + (b2 - b1) * t, alpha: 1)
+    }
+
     func set(_ now: HomeMoment) {
         guard now.kind != moment else { return }
         moment = now.kind
-        // Top of the sky, horizon glow, hill tint.
-        let palette: (UIColor, UIColor, UIColor)
+        // Sky top, sky middle, horizon glow, sun colour, far haze, nearest hills.
+        let p: (UIColor, UIColor, UIColor, UIColor, UIColor, UIColor)
         switch now.kind {
-        case .morning: palette = (UIColor(red: 0.42, green: 0.50, blue: 0.66, alpha: 1), UIColor(red: 0.98, green: 0.74, blue: 0.52, alpha: 1), UIColor(red: 0.20, green: 0.24, blue: 0.27, alpha: 1))
-        case .afternoon: palette = (UIColor(red: 0.30, green: 0.52, blue: 0.78, alpha: 1), UIColor(red: 0.80, green: 0.86, blue: 0.90, alpha: 1), UIColor(red: 0.18, green: 0.26, blue: 0.24, alpha: 1))
-        case .evening: palette = (UIColor(red: 0.27, green: 0.25, blue: 0.45, alpha: 1), UIColor(red: 0.96, green: 0.56, blue: 0.40, alpha: 1), UIColor(red: 0.17, green: 0.15, blue: 0.22, alpha: 1))
-        case .night: palette = (UIColor(red: 0.05, green: 0.07, blue: 0.16, alpha: 1), UIColor(red: 0.20, green: 0.22, blue: 0.38, alpha: 1), UIColor(red: 0.06, green: 0.07, blue: 0.11, alpha: 1))
+        case .morning:
+            p = (Self.rgb(0.36, 0.45, 0.62), Self.rgb(0.70, 0.66, 0.70), Self.rgb(0.99, 0.80, 0.58), Self.rgb(1, 0.86, 0.6),
+                 Self.rgb(0.55, 0.56, 0.62), Self.rgb(0.10, 0.13, 0.12))
+        case .afternoon:
+            p = (Self.rgb(0.26, 0.47, 0.74), Self.rgb(0.55, 0.70, 0.86), Self.rgb(0.86, 0.90, 0.92), Self.rgb(1, 0.97, 0.88),
+                 Self.rgb(0.50, 0.60, 0.66), Self.rgb(0.09, 0.14, 0.11))
+        case .evening:
+            p = (Self.rgb(0.22, 0.22, 0.42), Self.rgb(0.62, 0.42, 0.52), Self.rgb(0.98, 0.58, 0.38), Self.rgb(1, 0.66, 0.4),
+                 Self.rgb(0.42, 0.34, 0.44), Self.rgb(0.09, 0.08, 0.12))
+        case .night:
+            p = (Self.rgb(0.03, 0.05, 0.13), Self.rgb(0.08, 0.11, 0.24), Self.rgb(0.20, 0.24, 0.40), Self.rgb(0.85, 0.88, 1),
+                 Self.rgb(0.16, 0.19, 0.30), Self.rgb(0.03, 0.04, 0.07))
         }
-        sky.colors = [palette.0.cgColor, palette.0.cgColor, palette.1.cgColor]
+        sky.colors = [p.0.cgColor, p.1.cgColor, p.2.cgColor]
+        let glow: CGFloat = now.kind == .night ? 0.25 : now.kind == .afternoon ? 0.35 : 0.75
+        sun.colors = [p.3.withAlphaComponent(glow).cgColor, p.3.withAlphaComponent(glow * 0.35).cgColor, p.3.withAlphaComponent(0).cgColor]
+        sun.locations = [0, 0.25, 1]
+        haze = p.4
+        near = p.5
         for (index, ridge) in ridges.enumerated() {
-            ridge.fillColor = palette.2.withAlphaComponent(0.55 + CGFloat(index) * 0.2).cgColor
+            // Atmospheric perspective: far ridges fade into the haze, near ones go dark.
+            let t = CGFloat(index) / CGFloat(ridges.count - 1)
+            ridge.fillColor = Self.mix(Self.mix(p.4, p.2, 0.25), p.5, pow(t, 0.8)).cgColor
         }
-        mist.colors = [UIColor(white: 1, alpha: 0).cgColor, UIColor(white: 0.9, alpha: now.kind == .night ? 0.06 : 0.18).cgColor,
-                       UIColor(red: 0.07, green: 0.07, blue: 0.08, alpha: 1).cgColor]
+        let mistWhite = UIColor(white: now.kind == .night ? 0.6 : 0.95, alpha: 1)
+        for (index, mist) in mists.enumerated() {
+            let strength: CGFloat = (now.kind == .night ? 0.10 : 0.32) * (1 - CGFloat(index) * 0.14)
+            mist.colors = [mistWhite.withAlphaComponent(0).cgColor, mistWhite.withAlphaComponent(strength).cgColor,
+                           mistWhite.withAlphaComponent(0).cgColor]
+            mist.locations = [0, 0.55, 1]
+        }
         setNeedsLayout()
+    }
+
+    // A ridge line from a few layered sines; the same index always gives the same mountains.
+    private static func height(_ x: CGFloat, _ index: Int, _ w: CGFloat) -> CGFloat {
+        let s = CGFloat(index) * 1.7 + 0.4
+        let u = x / max(w, 1) * .pi * 2
+        return 34 * sin(u * 0.9 + s) + 18 * sin(u * 2.3 + s * 2.1) + 7 * sin(u * 6.1 + s * 3.7) + 4 * sin(u * 13 + s)
     }
 
     override func layoutSubviews() {
@@ -1468,29 +1515,53 @@ private final class SkyBackdrop: UIView {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let w = bounds.width, h = bounds.height
-        // The horizon sits just under the greeting: 900 pt of sky above the header's top.
-        let horizon = Self.overhang + 230
-        sky.frame = CGRect(x: 0, y: 0, width: w, height: horizon)
-        sky.locations = [0, NSNumber(value: Double((horizon - 420) / horizon)), 1]
+        // The horizon sits behind the player card: plenty of sky above the header for pull-down.
+        let horizon = Self.overhang + 250
+        sky.frame = CGRect(x: 0, y: 0, width: w, height: horizon + 60)
+        sky.locations = [0, NSNumber(value: Double((horizon - 260) / (horizon + 60))), 1]
+        let sunSide: CGFloat = 520
+        sun.frame = CGRect(x: w * 0.72 - sunSide / 2, y: horizon - sunSide / 2 - 30, width: sunSide, height: sunSide)
+
         for (index, ridge) in ridges.enumerated() {
-            let base = horizon - 70 + CGFloat(index) * 55
+            let base = horizon - 30 + CGFloat(index) * 62
+            let scale = 0.7 + CGFloat(index) * 0.22
             let path = UIBezierPath()
             path.move(to: CGPoint(x: 0, y: h))
-            path.addLine(to: CGPoint(x: 0, y: base))
-            // Gentle hills; each layer shifted so they don't line up.
-            let steps = 6
-            for step in 1...steps {
-                let x = w * CGFloat(step) / CGFloat(steps)
-                let peak = base - (step % 2 == (index % 2) ? 46 - CGFloat(index) * 10 : 8)
-                path.addQuadCurve(to: CGPoint(x: x, y: base - 4), controlPoint: CGPoint(x: x - w / CGFloat(steps * 2), y: peak))
+            var x: CGFloat = 0
+            var points: [CGPoint] = []
+            while x <= w + 6 {
+                points.append(CGPoint(x: x, y: base - Self.height(x, index, w) * scale))
+                x += 6
+            }
+            points.forEach { path.addLine(to: $0) }
+            // Pine silhouettes along the two nearest ridges.
+            if index >= ridges.count - 2 {
+                let step: CGFloat = index == ridges.count - 1 ? 9 : 13
+                let tall: CGFloat = index == ridges.count - 1 ? 26 : 16
+                var tx: CGFloat = 3
+                var i = 0
+                while tx < w {
+                    let y = base - Self.height(tx, index, w) * scale + 2
+                    let jitter = CGFloat((i * 37 + index * 11) % 9) / 9
+                    let th = tall * (0.55 + jitter * 0.6)
+                    let tw = th * 0.32
+                    path.move(to: CGPoint(x: tx - tw, y: y))
+                    path.addLine(to: CGPoint(x: tx, y: y - th))
+                    path.addLine(to: CGPoint(x: tx + tw, y: y))
+                    path.close()
+                    tx += step * (0.7 + jitter)
+                    i += 1
+                }
+                path.move(to: CGPoint(x: w, y: h))
             }
             path.addLine(to: CGPoint(x: w, y: h))
+            path.addLine(to: CGPoint(x: 0, y: h))
             path.close()
             ridge.frame = bounds
             ridge.path = path.cgPath
+            ridge.fillRule = .nonZero
+            mists[index].frame = CGRect(x: 0, y: base - 40, width: w, height: 70)
         }
-        mist.frame = CGRect(x: 0, y: horizon - 40, width: w, height: max(0, h - horizon + 40))
-        mist.locations = [0, 0.25, 0.6]
         fade.frame = bounds
         CATransaction.commit()
     }
@@ -1505,19 +1576,21 @@ private final class GreetingPill: UIView {
     private let label = UILabel()
     private let search = UIButton(type: .system)
     private let settings = UIButton(type: .system)
+    private let bell = UIButton(type: .system)
+    private let bellGlass = makeGlass(radius: 22)
     private let searchGlass = makeGlass(radius: 22)
     private let settingsGlass = makeGlass(radius: 22)
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        [glass, searchGlass, settingsGlass].forEach(addSubview)
+        [glass, searchGlass, bellGlass, settingsGlass].forEach(addSubview)
         symbol.contentMode = .center
         addSubview(symbol)
         label.textColor = Style.primary
         label.adjustsFontSizeToFitWidth = true
         label.minimumScaleFactor = 0.8
         addSubview(label)
-        for (button, name, title) in [(search, "magnifyingglass", "Search"), (settings, "gearshape", "Eevee Home settings")] {
+        for (button, name, title) in [(search, "magnifyingglass", "Search"), (bell, "bell", "What's new"), (settings, "gearshape", "Eevee Home settings")] {
             button.setImage(Style.symbol(name, 16, .semibold), for: .normal)
             button.tintColor = Style.primary
             button.accessibilityLabel = title
@@ -1525,6 +1598,7 @@ private final class GreetingPill: UIView {
         }
         search.addTarget(self, action: #selector(searchTapped), for: .touchUpInside)
         settings.addTarget(self, action: #selector(settingsTapped), for: .touchUpInside)
+        bell.addTarget(self, action: #selector(bellTapped), for: .touchUpInside)
         applyFonts()
     }
 
@@ -1549,16 +1623,19 @@ private final class GreetingPill: UIView {
         super.layoutSubviews()
         let side = Self.height
         settingsGlass.frame = CGRect(x: bounds.width - side, y: 0, width: side, height: side)
-        searchGlass.frame = settingsGlass.frame.offsetBy(dx: -side - 8, dy: 0)
+        bellGlass.frame = settingsGlass.frame.offsetBy(dx: -side - 8, dy: 0)
+        searchGlass.frame = bellGlass.frame.offsetBy(dx: -side - 8, dy: 0)
         settings.frame = settingsGlass.frame
+        bell.frame = bellGlass.frame
         search.frame = searchGlass.frame
-        let pillWidth = min(bounds.width - side * 2 - 24, ceil(label.intrinsicContentSize.width) + 52)
+        let pillWidth = min(bounds.width - side * 3 - 32, ceil(label.intrinsicContentSize.width) + 52)
         glass.frame = CGRect(x: 0, y: 0, width: max(120, pillWidth), height: side)
         symbol.frame = CGRect(x: 14, y: 0, width: 18, height: side)
         label.frame = CGRect(x: 38, y: 0, width: glass.frame.width - 52, height: side)
     }
 
     @objc private func searchTapped() { Haptics.tap(); SpotifyNavigator.open("spotify:search") }
+    @objc private func bellTapped() { Haptics.tap(); SpotifyNavigator.open("spotify:notification-center") }
     @objc private func settingsTapped() {
         Haptics.tap()
         presentEevee(from: self) { ExtrasSettingsView() }
@@ -1805,57 +1882,108 @@ private final class SoundBarsView: UIView {
     }
 }
 
-// The speed slider (Slow · Normal · Fast), wired to the speed & pitch engine.
-private final class SpeedTuner: UIView {
-    let slider = UISlider()
+// Vibe Tuner: Chill / Discovery / Hype. Each stop sets the real speed and equalizer engines
+// (slowed + warm, untouched, sped up + punchy); Discovery puts your own equalizer back.
+private final class VibeTuner: UIView {
+    enum Vibe: Int { case chill, discovery, hype }
+    @UserDefault(key: "eeveeVibe", defaultValue: 1) private static var stored: Int
+    @UserDefault(key: "eeveeVibeSavedEqualizer", defaultValue: Data()) private static var savedEqualizer: Data
+
+    private let slider = UISlider()
+    private let labels = ["Chill", "Discovery", "Hype"].map { text -> UILabel in
+        let label = UILabel()
+        label.text = text
+        return label
+    }
     private let caption = UILabel()
-    private let ends = (UILabel(), UILabel())
+
     override init(frame: CGRect) {
         super.init(frame: frame)
-        slider.minimumValue = 0.75
-        slider.maximumValue = 1.5
-        slider.minimumTrackTintColor = UIColor(red: 0.98, green: 0.72, blue: 0.45, alpha: 1)
+        slider.minimumValue = 0
+        slider.maximumValue = 2
+        slider.minimumTrackTintColor = UIColor(red: 0.55, green: 0.62, blue: 1, alpha: 1)
         slider.maximumTrackTintColor = UIColor(white: 1, alpha: 0.18)
-        slider.addTarget(self, action: #selector(changed), for: .valueChanged)
+        slider.addTarget(self, action: #selector(moved), for: .valueChanged)
+        slider.addTarget(self, action: #selector(released), for: [.touchUpInside, .touchUpOutside, .touchCancel])
         addSubview(slider)
-        for (label, text) in [(ends.0, "Slow"), (ends.1, "Fast")] {
-            label.text = text
-            label.font = Style.font(.caption2, 11, .medium, max: 13)
-            label.textColor = Style.tertiary
-            addSubview(label)
-        }
-        ends.1.textAlignment = .right
-        caption.font = Style.font(.caption2, 11, .semibold, monospacedDigits: true, max: 13)
+        labels.forEach { addSubview($0) }
+        labels[1].textAlignment = .center
+        labels[2].textAlignment = .right
         caption.textColor = Style.secondary
-        caption.textAlignment = .center
         addSubview(caption)
+        applyFonts()
         refresh()
     }
+
     required init?(coder: NSCoder) { fatalError() }
-    func refresh() {
-        let available = SpeedPitch.speedAvailable
-        slider.isEnabled = available
-        if !slider.isTracking { slider.value = Float(SpeedPitch.speed) }
-        caption.text = available ? (SpotifyShortcutRoutes.speedBadge(SpeedPitch.speed) ?? "Normal") : "Unavailable"
+
+    func applyFonts() {
+        labels.forEach { $0.font = Style.font(.caption2, 11, .medium, max: 13) }
+        caption.font = Style.font(.caption2, 11, .regular, max: 13)
     }
-    @objc private func changed() {
-        let snapped = SpeedPitch.snapped(Double(slider.value))
-        if abs(snapped - SpeedPitch.speed) >= 0.01 { Haptics.tap(); SpeedPitch.speed = snapped }
+
+    private static var current: Vibe { Vibe(rawValue: stored) ?? .discovery }
+
+    func refresh() {
+        let vibe = Self.current
+        if !slider.isTracking { slider.value = Float(vibe.rawValue) }
+        for (index, label) in labels.enumerated() {
+            label.textColor = index == vibe.rawValue ? Style.primary : Style.tertiary
+        }
+        caption.text = SpeedPitch.speedAvailable ? "Tunes speed and EQ of what's playing" : "Tunes the equalizer of what's playing"
+        accessibilityValue = labels[vibe.rawValue].text
+    }
+
+    @objc private func moved() {
+        let stop = Int(slider.value.rounded())
+        if stop != Self.stored { Haptics.tap(); Self.apply(Vibe(rawValue: stop) ?? .discovery) }
         refresh()
     }
+
+    @objc private func released() {
+        Style.spring { self.slider.setValue(Float(Self.stored), animated: true) }
+    }
+
+    private static func apply(_ vibe: Vibe) {
+        let previous = current
+        stored = vibe.rawValue
+        // Keep the user's own equalizer while a vibe is on, and give it back on Discovery.
+        if previous == .discovery, vibe != .discovery {
+            savedEqualizer = (try? JSONEncoder().encode(UserDefaults.equalizerOptions)) ?? Data()
+        }
+        var eq = UserDefaults.equalizerOptions
+        switch vibe {
+        case .chill:
+            eq.enabled = true
+            eq.gains = Equalizer.presets.first { $0.key == "warm" }?.gains ?? eq.gains
+            if SpeedPitch.speedAvailable { SpeedPitch.speed = SpeedPitch.snapped(0.9) }
+        case .hype:
+            eq.enabled = true
+            eq.gains = Equalizer.presets.first { $0.key == "electronic" }?.gains ?? eq.gains
+            if SpeedPitch.speedAvailable { SpeedPitch.speed = SpeedPitch.snapped(1.1) }
+        case .discovery:
+            if let saved = try? JSONDecoder().decode(EqualizerOptions.self, from: savedEqualizer) { eq = saved }
+            if SpeedPitch.speedAvailable { SpeedPitch.speed = 1 }
+        }
+        UserDefaults.equalizerOptions = eq
+        Equalizer.apply(eq)
+    }
+
     override func layoutSubviews() {
         super.layoutSubviews()
-        slider.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 30)
-        let h: CGFloat = 14
-        ends.0.frame = CGRect(x: 0, y: 32, width: 50, height: h)
-        ends.1.frame = CGRect(x: bounds.width - 50, y: 32, width: 50, height: h)
-        caption.frame = CGRect(x: 50, y: 32, width: bounds.width - 100, height: h)
+        slider.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 28)
+        let third = bounds.width / 3
+        for (index, label) in labels.enumerated() {
+            label.frame = CGRect(x: CGFloat(index) * third, y: 28, width: third, height: 14)
+        }
+        caption.frame = CGRect(x: 0, y: 44, width: bounds.width, height: 14)
+        caption.isHidden = bounds.height < 58
     }
 }
 
 private final class BentoHub: UIView {
     private let tiktok = BentoCard(title: "TikTok Sound")
-    private let speed = BentoCard(title: "Speed")
+    private let speed = BentoCard(title: "Vibe Tuner")
     private let liked = BentoCard(title: "Liked Songs")
     private let equalizer = BentoCard(title: "Equalizer")
     private let sleep = BentoCard(title: "Sleep Timer")
@@ -1864,7 +1992,8 @@ private final class BentoHub: UIView {
     private let curve = EQCurveView()
     private let ring = RingView()
     private let mosaic = MosaicView()
-    private let tuner = SpeedTuner()
+    private let tuner = VibeTuner()
+    private let shuffle = UIButton(type: .system)
     private let tiktokButton = UIButton(type: .system)
 
     private static let tallHeight: CGFloat = 178
@@ -1894,6 +2023,14 @@ private final class BentoHub: UIView {
         liked.accessory = glyphView("heart.fill", tint: UIColor(red: 0.7, green: 0.55, blue: 1, alpha: 1))
         liked.setSubtitle("Your saved songs")
         liked.onTap = { SpotifyNavigator.open("spotify:collection:tracks") }
+        shuffle.setTitle("Shuffle Mood", for: .normal)
+        shuffle.setTitleColor(Style.primary, for: .normal)
+        shuffle.backgroundColor = UIColor(white: 1, alpha: 0.14)
+        shuffle.layer.borderWidth = 0.75
+        shuffle.layer.borderColor = UIColor(white: 1, alpha: 0.18).cgColor
+        shuffle.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
+        shuffle.addTarget(self, action: #selector(shuffleTapped), for: .touchUpInside)
+        liked.addSubview(shuffle)
 
         equalizer.accessory = curve
         equalizer.onTap = { [weak self] in
@@ -1915,7 +2052,45 @@ private final class BentoHub: UIView {
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func applyFonts() { [tiktok, speed, liked, equalizer, sleep, offline, recents].forEach { $0.applyFonts() } }
+    func applyFonts() {
+        [tiktok, speed, liked, equalizer, sleep, offline, recents].forEach { $0.applyFonts() }
+        tuner.applyFonts()
+        shuffle.titleLabel?.font = Style.font(.caption1, 12, .semibold, max: 14)
+    }
+
+    // Opens Liked Songs and presses Spotify's own Shuffle and Play there (the page stays open if
+    // those buttons can't be found).
+    @objc private func shuffleTapped() {
+        Haptics.tap()
+        SpotifyNavigator.open("spotify:collection:tracks")
+        Self.pressShuffleAndPlay(attempt: 0)
+    }
+
+    private static func pressShuffleAndPlay(attempt: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+            let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+            var shuffleButton: UIControl?
+            var playButton: UIControl?
+            func visit(_ view: UIView) {
+                guard !view.isHidden, view.alpha > 0.01, view.window != nil else { return }
+                if let control = view as? UIControl, control.isEnabled {
+                    let label = (control.accessibilityLabel ?? "").lowercased()
+                    if shuffleButton == nil, label.hasPrefix("shuffle") { shuffleButton = control }
+                    if playButton == nil, label == "play" || label.hasPrefix("play ") { playButton = control }
+                }
+                view.subviews.forEach(visit)
+            }
+            windows.forEach(visit)
+            guard let playButton else {
+                if attempt < 8 { pressShuffleAndPlay(attempt: attempt + 1) }
+                return
+            }
+            if let shuffleButton, !shuffleButton.isSelected, !shuffleButton.accessibilityTraits.contains(.selected) {
+                shuffleButton.sendActions(for: .touchUpInside)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { playButton.sendActions(for: .touchUpInside) }
+        }
+    }
 
     func refresh(offline isOffline: Bool) {
         let eq = UserDefaults.equalizerOptions
@@ -1958,6 +2133,9 @@ private final class BentoHub: UIView {
         Style.place(tiktok, CGRect(x: 0, y: 0, width: left, height: Self.tallHeight))
         Style.place(speed, CGRect(x: left + gap, y: 0, width: right, height: half))
         Style.place(liked, CGRect(x: left + gap, y: half + gap, width: right, height: half))
+        let shuffleSize = shuffle.sizeThatFits(CGSize(width: 200, height: 30))
+        shuffle.frame = CGRect(x: right - 12 - shuffleSize.width, y: 12, width: shuffleSize.width, height: 30)
+        shuffle.layer.cornerRadius = 15
         let y = Self.tallHeight + gap
         let cell = (w - gap * 3) / 4
         for (index, card) in [equalizer, sleep, offline, recents].enumerated() {

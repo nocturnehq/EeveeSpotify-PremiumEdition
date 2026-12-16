@@ -168,7 +168,7 @@ enum GlassTabBar {
         }
         func name(_ source: GlassTabSource) -> String? {
             switch source {
-            case .stock(let tab): return title(tab)
+            case .stock(let tab): return title(tab).map { GlassTabBar.renamed[$0] ?? $0 }
             case .custom(let tab): return tab.displayTitle
             }
         }
@@ -321,6 +321,9 @@ enum GlassTabBar {
     // UIKit's own compact tab bar height above the home indicator.
     private static var lastStockSize: CGSize?
     private static var shapeNotes = 0
+
+    // Display names only (Eevee Home's look); the stock titles still drive order, launch tab and taps.
+    static let renamed = ["Home": "Flow", "Search": "Explore", "Your Library": "Your Space"]
 
     static func bottomInset(in stock: UIView) -> CGFloat {
         guard let window = stock.window else { return 0 }
