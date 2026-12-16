@@ -186,7 +186,6 @@ struct EeveeSpotify: Tweak {
             activateSpeedPitch()
             activateEeveeHome()
             activateEeveeStrips()
-            DataProbe.start()  // temporary, read-only (see DataProbe.swift)
             ScreenFacts.start()
             SleepFade.activate()
             QualityOfLife.activate()
