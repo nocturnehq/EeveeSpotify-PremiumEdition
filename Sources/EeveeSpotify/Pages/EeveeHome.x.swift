@@ -1,3 +1,4 @@
+import AVKit
 import Orion
 import SwiftUI
 import UIKit
@@ -259,8 +260,9 @@ final class EeveeHomeHeader: UIView {
     private let sublineIcon = UIImageView()
     private let subline = UILabel()
     private let hero = HeroCard()
-    private var tiles: [HomeTile] = []
-    private let tilesScroll = UIScrollView()
+    private let sky = SkyBackdrop()
+    private let pill = GreetingPill()
+    private let bento = BentoHub()
     private let recentsHeader = SectionHeader(title: "Jump back in", action: "See all")
     private let recentsScroll = UIScrollView()
     private var recentCards: [RecentCard] = []
@@ -279,6 +281,12 @@ final class EeveeHomeHeader: UIView {
     private static let sectionGap: CGFloat = 24
     private static let headerGap: CGFloat = 10
     private static let maxRecents = 10
+
+    private static let shortDate: DateFormatter = {
+        let formatter = DateFormatter()
+        formatter.setLocalizedDateFormatFromTemplate("EEEMMMd")
+        return formatter
+    }()
 
     private static let dateFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -306,14 +314,13 @@ final class EeveeHomeHeader: UIView {
         hero.onPin = { [weak self] in self?.togglePin() }
         addSubview(hero)
 
-        tiles = HomeTile.Kind.allCases.map { kind in
-            let tile = HomeTile(kind)
-            tilesScroll.addSubview(tile)
-            return tile
-        }
-        addSubview(tilesScroll)
+        insertSubview(sky, at: 0)
+        addSubview(pill)
+        addSubview(bento)
+        // The old two-line greeting stays built (its text feeds the pill) but is never shown.
+        [greeting, sublineIcon, subline].forEach { $0.isHidden = true }
 
-        for scroll in [tilesScroll, recentsScroll, pinnedScroll] {
+        for scroll in [recentsScroll, pinnedScroll] {
             scroll.showsHorizontalScrollIndicator = false
             scroll.alwaysBounceHorizontal = true
             scroll.clipsToBounds = false
@@ -395,9 +402,9 @@ final class EeveeHomeHeader: UIView {
 
     private func views(of section: HomeSection) -> [UIView] {
         switch section {
-        case .greeting: return [greeting, sublineIcon, subline]
+        case .greeting: return [pill]
         case .nowPlaying: return [hero]
-        case .shortcuts: return [tilesScroll]
+        case .shortcuts: return [bento]
         case .recents: return [recentsHeader, recentsScroll]
         case .pinned: return [pinnedHeader, pinnedScroll]
         case .stats: return [statsHeader, statsCard]
@@ -407,9 +414,9 @@ final class EeveeHomeHeader: UIView {
     private func sectionHeight(_ section: HomeSection, width: CGFloat) -> CGFloat {
         let headed = ceil(SectionHeader.height) + Self.headerGap
         switch section {
-        case .greeting: return ceil(greeting.font.lineHeight) + 2 + ceil(subline.font.lineHeight)
+        case .greeting: return GreetingPill.height
         case .nowPlaying: return HeroCard.preferredHeight(for: width)
-        case .shortcuts: return HomeTile.preferredHeight + 6
+        case .shortcuts: return BentoHub.preferredHeight(for: width)
         case .recents: return headed + RecentCard.height
         case .pinned: return headed + PinChip.height
         case .stats: return headed + StatsCard.preferredHeight
@@ -443,9 +450,9 @@ final class EeveeHomeHeader: UIView {
             let height = sectionHeight(section, width: w)
             views(of: section).forEach { $0.isHidden = false }
             switch section {
-            case .greeting: layoutGreeting(y: y, width: w)
+            case .greeting: Style.place(pill, CGRect(x: m, y: y, width: w, height: height))
             case .nowPlaying: Style.place(hero, CGRect(x: m, y: y, width: w, height: height))
-            case .shortcuts: layoutTiles(y: y, width: w)
+            case .shortcuts: Style.place(bento, CGRect(x: m, y: y, width: w, height: height))
             case .recents: layoutRow(recentsHeader, recentsScroll, recentCards, y: y, width: w, itemHeight: RecentCard.height, spacing: 12)
             case .pinned: layoutRow(pinnedHeader, pinnedScroll, pinnedChips, y: y, width: w, itemHeight: PinChip.height, spacing: 8)
             case .stats:
@@ -455,6 +462,9 @@ final class EeveeHomeHeader: UIView {
             }
             y += height + (section == .greeting ? 16 : Self.sectionGap)
         }
+        // The scene reaches far above the header (pull to refresh shows more sky, never an edge)
+        // and fades out a little below it into Spotify's own background.
+        sky.frame = CGRect(x: 0, y: -SkyBackdrop.overhang, width: bounds.width, height: bounds.height + SkyBackdrop.overhang + 80)
     }
 
     private func layoutGreeting(y: CGFloat, width w: CGFloat) {
@@ -467,26 +477,6 @@ final class EeveeHomeHeader: UIView {
         let iconWidth: CGFloat = offline ? lineHeight + 2 : 0
         Style.place(sublineIcon, CGRect(x: m, y: lineY, width: lineHeight, height: lineHeight))
         Style.place(subline, CGRect(x: m + iconWidth, y: lineY, width: w - iconWidth, height: lineHeight))
-    }
-
-    private func layoutTiles(y: CGFloat, width w: CGFloat) {
-        let m = Style.margin
-        let height = HomeTile.preferredHeight
-        // Badges sit a little above the circles, so the row starts 6 pt lower than the section.
-        Style.place(tilesScroll, CGRect(x: 0, y: y, width: bounds.width, height: height + 6))
-        // Offline, Downloads moves to the front: it's the one place that still plays.
-        let ordered = offline
-            ? tiles.sorted { ($0.kind == .downloads ? 0 : 1, $0.kind.order) < ($1.kind == .downloads ? 0 : 1, $1.kind.order) }
-            : tiles
-        // Fit five across when there's room; the rest scroll in from the right.
-        let visible: CGFloat = 5
-        let spacing = max(4, (w - HomeTile.width * visible) / (visible - 1))
-        var x = m - (HomeTile.width - HomeTile.circle) / 2
-        for tile in ordered {
-            Style.place(tile, CGRect(x: x, y: 6, width: HomeTile.width, height: height))
-            x += HomeTile.width + spacing
-        }
-        tilesScroll.contentSize = CGSize(width: x - spacing + m, height: height + 6)
     }
 
     private func layoutRow(_ header: SectionHeader, _ scroll: UIScrollView, _ items: [UIView],
@@ -564,7 +554,8 @@ final class EeveeHomeHeader: UIView {
 
     @objc private func textSizeChanged() {
         applyFonts()
-        tiles.forEach { $0.applyFonts() }
+        bento.applyFonts()
+        pill.applyFonts()
         pinnedChips.forEach { $0.applyFonts() }
         recentCards.forEach { $0.applyFonts() }
         [recentsHeader, pinnedHeader, statsHeader].forEach { $0.applyFonts() }
@@ -603,7 +594,8 @@ final class EeveeHomeHeader: UIView {
                                               streak: HomeMoment.streak(summary.lastSevenDays))
                 }()
             if subline.text != line { subline.text = line }
-            if sublineIcon.isHidden == offline { setNeedsLayout() }
+            pill.set(greeting: moment.greeting, date: Self.shortDate.string(from: Date()), offline: offline, moment: moment)
+            if ticks % 60 == 1 { sky.set(moment) }
         }
 
         if options.homeHero {
@@ -615,29 +607,7 @@ final class EeveeHomeHeader: UIView {
         // Today's total ticks along while music plays.
         if options.shows(.stats), ticks % 15 == 0 { statsCard.update(ListeningLog.summary) }
 
-        guard options.homeTiles else { return }
-        for tile in tiles {
-            switch tile.kind {
-            case .sleep:
-                switch SleepFade.state {
-                case .off: tile.setDetail(nil)
-                case .endOfTrack: tile.setDetail("End of track")
-                case .at(let date):
-                    let minutes = max(0, Int(ceil(date.timeIntervalSinceNow / 60)))
-                    tile.setDetail(minutes >= 60 ? "\(minutes / 60) h \(minutes % 60) min" : "\(minutes) min")
-                }
-            case .queue:
-                let next = SpotifyPlayback.upNextCount ?? 0
-                tile.setDetail(next > 0 ? "\(next) next" : nil)
-            case .downloads:
-                tile.setDetail(offline ? "Offline" : nil)
-                tile.setEmphasised(offline)
-            case .equalizer:
-                tile.setDetail(SpeedPitch.installed ? SpotifyShortcutRoutes.speedBadge(SpeedPitch.speed) : nil)
-            default:
-                break
-            }
-        }
+        if options.homeTiles { bento.refresh(offline: offline) }
     }
 
     private func togglePin() {
@@ -754,11 +724,16 @@ private func makeGlass(radius: CGFloat) -> UIVisualEffectView {
     if #available(iOS 26.0, *) {
         effect = UIGlassEffect(style: .regular)
     } else {
-        effect = UIBlurEffect(style: .systemThinMaterialDark)
+        effect = UIBlurEffect(style: .systemUltraThinMaterialDark)
     }
     let view = UIVisualEffectView(effect: effect)
     view.overrideUserInterfaceStyle = .dark
     view.isUserInteractionEnabled = false
+    // Frosted, a touch lighter than Spotify's surfaces, with a fine bright edge.
+    view.contentView.backgroundColor = UIColor(white: 1, alpha: 0.06)
+    view.layer.borderWidth = 0.75
+    view.layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
+    view.layer.cornerRadius = radius
     if #available(iOS 26.0, *) {
         view.cornerConfiguration = .uniformCorners(radius: .fixed(radius))
     } else {
@@ -1059,16 +1034,19 @@ private final class HeroCard: UIControl {
     private var shownArtwork: URL?
     private var artworkAccent: UIColor?
 
-    // One compact row: cover, title and artist, next and play; a hairline of progress underneath.
-    static let radius: CGFloat = 20
-    private static let pad: CGFloat = 12
-    private static let artSide: CGFloat = 56
+    // Cover on the left; title, artist, a waveform scrubber and transport on the right; up next below.
+    static let radius: CGFloat = 24
+    private static let pad: CGFloat = 14
+    private static let artSide: CGFloat = 118
+    static let upNextHeight: CGFloat = 54
 
     static func preferredHeight(for width: CGFloat) -> CGFloat {
-        let text = ceil(Style.font(.headline, 16, .semibold, max: 20).lineHeight)
-            + ceil(Style.font(.subheadline, 14, .regular, max: 18).lineHeight) + 2
-        return pad + max(artSide, text) + 10 + 3 + pad
+        pad + artSide + pad + upNextHeight
     }
+
+    private let waveform = WaveformView()
+    private let output = OutputPill()
+    private let upNext = UpNextStrip()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1111,7 +1089,7 @@ private final class HeroCard: UIControl {
         content.addSubview(artworkFrame)
         artwork.contentMode = .scaleAspectFill
         artwork.clipsToBounds = true
-        artwork.layer.cornerRadius = 10
+        artwork.layer.cornerRadius = 14
         artwork.layer.cornerCurve = .continuous
         artwork.backgroundColor = UIColor(white: 1, alpha: 0.08)
         artworkFrame.addSubview(artwork)
@@ -1133,6 +1111,9 @@ private final class HeroCard: UIControl {
             content.addSubview($0)
         }
         content.addSubview(progress)
+        content.addSubview(waveform)
+        content.addSubview(output)
+        content.addSubview(upNext)
 
         playButton.addTarget(self, action: #selector(playTapped), for: .touchUpInside)
         content.addSubview(playButton)
@@ -1172,8 +1153,9 @@ private final class HeroCard: UIControl {
 
     func applyFonts() {
         overline.font = Style.font(.caption2, 11, .bold, max: 14)
-        title.font = Style.font(.headline, 16, .semibold, max: 20)
-        subtitle.font = Style.font(.subheadline, 14, .regular, max: 18)
+        title.font = Style.font(.headline, 16, .semibold, max: 19)
+        title.numberOfLines = 2
+        subtitle.font = Style.font(.footnote, 13, .regular, max: 16)
         context.font = Style.font(.footnote, 12, .medium, max: 15)
         elapsed.font = Style.font(.caption2, 11, .semibold, monospacedDigits: true, max: 13)
         remaining.font = elapsed.font
@@ -1205,25 +1187,37 @@ private final class HeroCard: UIControl {
         artworkFrame.frame = CGRect(x: pad, y: pad, width: side, height: side)
         artwork.frame = artworkFrame.bounds
         emptyGlyph.frame = artwork.bounds
-        artworkFrame.layer.shadowPath = UIBezierPath(roundedRect: artworkFrame.bounds, cornerRadius: 10).cgPath
+        artworkFrame.layer.shadowPath = UIBezierPath(roundedRect: artworkFrame.bounds, cornerRadius: 14).cgPath
 
-        // Transport on the right, vertically centred on the cover.
-        let play: CGFloat = 40
-        let midY = artworkFrame.frame.midY
-        Style.place(playButton, CGRect(x: bounds.width - pad - play, y: midY - play / 2, width: play, height: play))
-        nextButton.frame = CGRect(x: playButton.frame.minX - 44, y: midY - 20, width: 40, height: 40)
-        let x = artworkFrame.frame.maxX + 12
-        let trailing = (playButton.isHidden ? bounds.width - pad : nextButton.frame.minX) - 6
-        let titleHeight = ceil(title.font.lineHeight)
+        let x = artworkFrame.frame.maxX + 14
+        let w = max(0, bounds.width - x - pad)
+        // Title (up to two lines, never cut mid-word if it fits), then "artist · from playlist".
+        let titleHeight = min(ceil(title.font.lineHeight) * 2, ceil(title.sizeThatFits(CGSize(width: w, height: 100)).height))
+        title.frame = CGRect(x: x, y: pad, width: w, height: titleHeight)
         let subtitleHeight = ceil(subtitle.font.lineHeight)
-        let top = midY - (titleHeight + 2 + subtitleHeight) / 2
-        title.frame = CGRect(x: x, y: top, width: max(0, trailing - x), height: titleHeight)
-        subtitle.frame = CGRect(x: x, y: top + titleHeight + 2, width: max(0, trailing - x), height: subtitleHeight)
-        progress.frame = CGRect(x: pad, y: bounds.height - pad - 3, width: bounds.width - pad * 2, height: 3)
+        subtitle.frame = CGRect(x: x, y: title.frame.maxY + 2, width: w, height: subtitleHeight)
 
-        // Dropped from the compact card (the mini player and long-press menu cover them).
-        for view in [overline, context, bars, pinButton, pinGlass, previousButton, elapsed, remaining,
-                     recentsButton, likedButton] as [UIView] { view.isHidden = true }
+        // Bottom of the right column: transport row, with the waveform and times just above it.
+        let rowHeight: CGFloat = 40
+        let rowY = artworkFrame.frame.maxY - rowHeight
+        let play: CGFloat = 40
+        previousButton.frame = CGRect(x: x - 6, y: rowY, width: 36, height: rowHeight)
+        Style.place(playButton, CGRect(x: previousButton.frame.maxX + 2, y: rowY, width: play, height: play))
+        nextButton.frame = CGRect(x: playButton.frame.maxX + 2, y: rowY, width: 36, height: rowHeight)
+        let outputX = nextButton.frame.maxX + 6
+        output.frame = CGRect(x: outputX, y: rowY + 6, width: max(0, bounds.width - pad - outputX), height: 28)
+        let timeHeight = ceil(elapsed.font.lineHeight)
+        let waveY = rowY - 6 - timeHeight - 22
+        waveform.frame = CGRect(x: x, y: waveY, width: w, height: 22)
+        elapsed.frame = CGRect(x: x, y: waveform.frame.maxY + 2, width: w / 2, height: timeHeight)
+        remaining.frame = CGRect(x: x + w / 2, y: waveform.frame.maxY + 2, width: w / 2, height: timeHeight)
+
+        upNext.frame = CGRect(x: 0, y: bounds.height - Self.upNextHeight, width: bounds.width, height: Self.upNextHeight)
+
+        // Not part of this layout (the long-press menu still pins).
+        for view in [overline, context, bars, pinButton, pinGlass, progress, recentsButton, likedButton] as [UIView] { view.isHidden = true }
+        let empty = current == nil
+        for view in [previousButton, waveform, elapsed, remaining, output] as [UIView] { view.isHidden = empty }
     }
 
     func update(_ info: NowPlayingInfo?, pinned: Bool, timing: (position: Double, duration: Double)?) {
@@ -1264,8 +1258,10 @@ private final class HeroCard: UIControl {
 
         overline.text = info.isPaused ? "PAUSED" : (info.isSpokenWord ? "LISTENING" : "NOW PLAYING")
         title.text = info.title
-        subtitle.text = info.artist
-        context.text = (info.contextTitle ?? info.albumTitle).map { "from \($0)" }
+        subtitle.text = [info.artist, (info.contextTitle ?? info.albumTitle).map { "from \($0)" }]
+            .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+        context.text = nil
+        waveform.seed(info.trackURI ?? info.title)
         playButton.set(playing: !info.isPaused)
         bars.set(playing: !info.isPaused)
         if wasEmpty != false { setNeedsLayout() }
@@ -1292,6 +1288,9 @@ private final class HeroCard: UIControl {
             return
         }
         progress.set(CGFloat(timing.position / timing.duration), glide: !info.isPaused)
+        waveform.set(progress: CGFloat(timing.position / timing.duration))
+        output.refresh()
+        upNext.update(SpotifyPlayback.upNext())
         elapsed.text = Style.time(timing.position)
         remaining.text = "-" + Style.time(timing.duration - timing.position)
         elapsed.accessibilityLabel = "\(Style.time(timing.position)) of \(Style.time(timing.duration))"
@@ -1325,6 +1324,7 @@ private final class HeroCard: UIControl {
         wash.add(fade, forKey: "colors")
         bars.color = color
         progress.color = color
+        waveform.color = color
     }
 
     // MARK: Actions
@@ -1417,6 +1417,768 @@ private final class HeroCard: UIControl {
         sheet.popoverPresentationController?.sourceRect = bounds
         presenter.present(sheet, animated: true)
     }
+}
+
+// MARK: - Sky
+
+// A soft time-of-day scene behind the top of Home: sky, layered hills and mist, drawn in code
+// (no image assets), fading out into Spotify's own dark background below the header.
+private final class SkyBackdrop: UIView {
+    static let overhang: CGFloat = 900
+    private let sky = CAGradientLayer()
+    private let ridges = (0..<3).map { _ in CAShapeLayer() }
+    private let mist = CAGradientLayer()
+    private let fade = CAGradientLayer()
+    private var moment: HomeMoment.Kind?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        isAccessibilityElement = false
+        layer.addSublayer(sky)
+        ridges.forEach { layer.addSublayer($0) }
+        layer.addSublayer(mist)
+        // Transparent at the bottom so the feed's own background takes over without a seam.
+        fade.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+        fade.locations = [0, 0.78, 1]
+        layer.mask = fade
+        set(HomeMoment(hour: Calendar.current.component(.hour, from: Date())))
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func set(_ now: HomeMoment) {
+        guard now.kind != moment else { return }
+        moment = now.kind
+        // Top of the sky, horizon glow, hill tint.
+        let palette: (UIColor, UIColor, UIColor)
+        switch now.kind {
+        case .morning: palette = (UIColor(red: 0.42, green: 0.50, blue: 0.66, alpha: 1), UIColor(red: 0.98, green: 0.74, blue: 0.52, alpha: 1), UIColor(red: 0.20, green: 0.24, blue: 0.27, alpha: 1))
+        case .afternoon: palette = (UIColor(red: 0.30, green: 0.52, blue: 0.78, alpha: 1), UIColor(red: 0.80, green: 0.86, blue: 0.90, alpha: 1), UIColor(red: 0.18, green: 0.26, blue: 0.24, alpha: 1))
+        case .evening: palette = (UIColor(red: 0.27, green: 0.25, blue: 0.45, alpha: 1), UIColor(red: 0.96, green: 0.56, blue: 0.40, alpha: 1), UIColor(red: 0.17, green: 0.15, blue: 0.22, alpha: 1))
+        case .night: palette = (UIColor(red: 0.05, green: 0.07, blue: 0.16, alpha: 1), UIColor(red: 0.20, green: 0.22, blue: 0.38, alpha: 1), UIColor(red: 0.06, green: 0.07, blue: 0.11, alpha: 1))
+        }
+        sky.colors = [palette.0.cgColor, palette.0.cgColor, palette.1.cgColor]
+        for (index, ridge) in ridges.enumerated() {
+            ridge.fillColor = palette.2.withAlphaComponent(0.55 + CGFloat(index) * 0.2).cgColor
+        }
+        mist.colors = [UIColor(white: 1, alpha: 0).cgColor, UIColor(white: 0.9, alpha: now.kind == .night ? 0.06 : 0.18).cgColor,
+                       UIColor(red: 0.07, green: 0.07, blue: 0.08, alpha: 1).cgColor]
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let w = bounds.width, h = bounds.height
+        // The horizon sits just under the greeting: 900 pt of sky above the header's top.
+        let horizon = Self.overhang + 230
+        sky.frame = CGRect(x: 0, y: 0, width: w, height: horizon)
+        sky.locations = [0, NSNumber(value: Double((horizon - 420) / horizon)), 1]
+        for (index, ridge) in ridges.enumerated() {
+            let base = horizon - 70 + CGFloat(index) * 55
+            let path = UIBezierPath()
+            path.move(to: CGPoint(x: 0, y: h))
+            path.addLine(to: CGPoint(x: 0, y: base))
+            // Gentle hills; each layer shifted so they don't line up.
+            let steps = 6
+            for step in 1...steps {
+                let x = w * CGFloat(step) / CGFloat(steps)
+                let peak = base - (step % 2 == (index % 2) ? 46 - CGFloat(index) * 10 : 8)
+                path.addQuadCurve(to: CGPoint(x: x, y: base - 4), controlPoint: CGPoint(x: x - w / CGFloat(steps * 2), y: peak))
+            }
+            path.addLine(to: CGPoint(x: w, y: h))
+            path.close()
+            ridge.frame = bounds
+            ridge.path = path.cgPath
+        }
+        mist.frame = CGRect(x: 0, y: horizon - 40, width: w, height: max(0, h - horizon + 40))
+        mist.locations = [0, 0.25, 0.6]
+        fade.frame = bounds
+        CATransaction.commit()
+    }
+}
+
+// MARK: - Greeting pill
+
+private final class GreetingPill: UIView {
+    static let height: CGFloat = 44
+    private let glass = makeGlass(radius: 22)
+    private let symbol = UIImageView()
+    private let label = UILabel()
+    private let search = UIButton(type: .system)
+    private let settings = UIButton(type: .system)
+    private let searchGlass = makeGlass(radius: 22)
+    private let settingsGlass = makeGlass(radius: 22)
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        [glass, searchGlass, settingsGlass].forEach(addSubview)
+        symbol.contentMode = .center
+        addSubview(symbol)
+        label.textColor = Style.primary
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.8
+        addSubview(label)
+        for (button, name, title) in [(search, "magnifyingglass", "Search"), (settings, "gearshape", "Eevee Home settings")] {
+            button.setImage(Style.symbol(name, 16, .semibold), for: .normal)
+            button.tintColor = Style.primary
+            button.accessibilityLabel = title
+            addSubview(button)
+        }
+        search.addTarget(self, action: #selector(searchTapped), for: .touchUpInside)
+        settings.addTarget(self, action: #selector(settingsTapped), for: .touchUpInside)
+        applyFonts()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func applyFonts() {
+        label.font = Style.font(.subheadline, 15, .semibold, max: 18)
+        setNeedsLayout()
+    }
+
+    func set(greeting: String, date: String, offline: Bool, moment: HomeMoment) {
+        let text = NSMutableAttributedString(string: greeting, attributes: [.foregroundColor: Style.primary])
+        text.append(NSAttributedString(string: " · " + (offline ? "Offline" : date), attributes: [.foregroundColor: Style.secondary]))
+        if label.attributedText?.string != text.string { label.attributedText = text }
+        accessibilityLabel = text.string
+        let name = offline ? "wifi.slash" : moment.symbol
+        symbol.image = Style.symbol(name, 13, .semibold)?.withRenderingMode(.alwaysOriginal)
+            .withTintColor(offline ? Style.secondary : UIColor(red: 1, green: 0.8, blue: 0.4, alpha: 1))
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let side = Self.height
+        settingsGlass.frame = CGRect(x: bounds.width - side, y: 0, width: side, height: side)
+        searchGlass.frame = settingsGlass.frame.offsetBy(dx: -side - 8, dy: 0)
+        settings.frame = settingsGlass.frame
+        search.frame = searchGlass.frame
+        let pillWidth = min(bounds.width - side * 2 - 24, ceil(label.intrinsicContentSize.width) + 52)
+        glass.frame = CGRect(x: 0, y: 0, width: max(120, pillWidth), height: side)
+        symbol.frame = CGRect(x: 14, y: 0, width: 18, height: side)
+        label.frame = CGRect(x: 38, y: 0, width: glass.frame.width - 52, height: side)
+    }
+
+    @objc private func searchTapped() { Haptics.tap(); SpotifyNavigator.open("spotify:search") }
+    @objc private func settingsTapped() {
+        Haptics.tap()
+        presentEevee(from: self) { ExtrasSettingsView() }
+    }
+}
+
+private func presentEevee<Content: View>(from view: UIView, @ViewBuilder _ content: () -> Content) {
+    guard let presenter = topViewController(from: view) else { return }
+    presenter.present(EeveeSheet.make(content), animated: true)
+}
+
+// MARK: - Bento hub
+
+// A glass card: title, subtitle, an optional drawing on top, tap and long-press actions.
+private final class BentoCard: UIControl {
+    let glass = makeGlass(radius: 22)
+    let title = UILabel()
+    let subtitle = UILabel()
+    var accessory: UIView? {
+        didSet { oldValue?.removeFromSuperview(); if let accessory { accessory.isUserInteractionEnabled = false; insertSubview(accessory, aboveSubview: glass) } }
+    }
+    var onTap: (() -> Void)?
+    var menu: (() -> UIMenu?)? {
+        didSet { isContextMenuInteractionEnabled = menu != nil }
+    }
+    var menuOnTap = false {
+        didSet { showsMenuAsPrimaryAction = menuOnTap }
+    }
+
+    init(title text: String) {
+        super.init(frame: .zero)
+        addSubview(glass)
+        title.text = text
+        title.textColor = Style.primary
+        title.adjustsFontSizeToFitWidth = true
+        title.minimumScaleFactor = 0.8
+        subtitle.textColor = Style.secondary
+        subtitle.numberOfLines = 2
+        [title, subtitle].forEach { $0.isUserInteractionEnabled = false; addSubview($0) }
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        addTarget(self, action: #selector(tapped), for: .touchUpInside)
+        addTarget(self, action: #selector(pressDown), for: [.touchDown, .touchDragEnter])
+        addTarget(self, action: #selector(pressUp), for: [.touchUpInside, .touchUpOutside, .touchCancel, .touchDragExit])
+        applyFonts()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func applyFonts() {
+        title.font = Style.font(.subheadline, 15, .semibold, max: 18)
+        subtitle.font = Style.font(.caption1, 12, .regular, max: 14)
+        setNeedsLayout()
+    }
+
+    func setSubtitle(_ text: String?) {
+        guard subtitle.text != text else { return }
+        subtitle.text = text
+        accessibilityLabel = [title.text, text].compactMap { $0 }.joined(separator: ", ")
+        setNeedsLayout()
+    }
+
+    // Text sits at the bottom; the accessory fills what's above it.
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        glass.frame = bounds
+        let pad: CGFloat = 12
+        let subtitleHeight = subtitle.text == nil ? 0 : ceil(subtitle.sizeThatFits(CGSize(width: bounds.width - pad * 2, height: 40)).height)
+        let titleHeight = ceil(title.font.lineHeight)
+        subtitle.frame = CGRect(x: pad, y: bounds.height - pad - subtitleHeight, width: bounds.width - pad * 2, height: subtitleHeight)
+        title.frame = CGRect(x: pad, y: subtitle.frame.minY - titleHeight - (subtitleHeight > 0 ? 1 : 0), width: bounds.width - pad * 2, height: titleHeight)
+        accessory?.frame = CGRect(x: pad, y: pad, width: bounds.width - pad * 2, height: max(0, title.frame.minY - pad - 6))
+    }
+
+    override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
+                                         configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
+        guard let menu else { return nil }
+        return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in menu() }
+    }
+
+    @objc private func tapped() { guard !menuOnTap else { return }; Haptics.tap(); onTap?() }
+    @objc private func pressDown() {
+        UIView.animate(withDuration: 0.12, delay: 0, options: [.allowUserInteraction, .beginFromCurrentState]) {
+            self.transform = CGAffineTransform(scaleX: 0.96, y: 0.96)
+        }
+    }
+    @objc private func pressUp() { Style.spring { self.transform = .identity } }
+}
+
+// The equalizer's real curve (flat line when it's off).
+private final class EQCurveView: UIView {
+    private let line = CAShapeLayer()
+    private var gains: [Double] = []
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        line.fillColor = nil
+        line.lineWidth = 2.5
+        line.lineCap = .round
+        line.strokeColor = UIColor(red: 1, green: 0.42, blue: 0.62, alpha: 1).cgColor
+        layer.addSublayer(line)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func set(_ values: [Double], on: Bool) {
+        guard values != gains || line.opacity != (on ? 1 : 0.4) else { return }
+        gains = values
+        line.opacity = on ? 1 : 0.4
+        setNeedsLayout()
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        line.frame = bounds
+        guard gains.count > 1, bounds.width > 0 else { return }
+        let range = Equalizer.gainRange
+        let points = gains.enumerated().map { index, gain in
+            CGPoint(x: bounds.width * CGFloat(index) / CGFloat(gains.count - 1),
+                    y: bounds.height * CGFloat(1 - (gain - range.lowerBound) / (range.upperBound - range.lowerBound)))
+        }
+        let path = UIBezierPath()
+        path.move(to: points[0])
+        for (a, b) in zip(points, points.dropFirst()) {
+            let mid = CGPoint(x: (a.x + b.x) / 2, y: (a.y + b.y) / 2)
+            path.addQuadCurve(to: mid, controlPoint: a)
+        }
+        path.addLine(to: points[points.count - 1])
+        line.path = path.cgPath
+    }
+}
+
+// A countdown ring with the time left in the middle.
+private final class RingView: UIView {
+    private let track = CAShapeLayer()
+    private let arc = CAShapeLayer()
+    private let label = UILabel()
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        for ring in [track, arc] {
+            ring.fillColor = nil
+            ring.lineWidth = 4
+            ring.lineCap = .round
+            layer.addSublayer(ring)
+        }
+        track.strokeColor = UIColor(white: 1, alpha: 0.14).cgColor
+        arc.strokeColor = UIColor(red: 0.55, green: 0.55, blue: 1, alpha: 1).cgColor
+        label.textColor = Style.primary
+        label.textAlignment = .center
+        label.font = UIFont.monospacedDigitSystemFont(ofSize: 13, weight: .bold)
+        label.adjustsFontSizeToFitWidth = true
+        addSubview(label)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func set(fraction: CGFloat, text: String?) {
+        arc.strokeEnd = max(0, min(1, fraction))
+        label.text = text
+        label.isHidden = text == nil
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let side = min(bounds.width, bounds.height)
+        let rect = CGRect(x: 0, y: 0, width: side, height: side).insetBy(dx: 2, dy: 2)
+        let path = UIBezierPath(arcCenter: CGPoint(x: rect.midX, y: rect.midY), radius: rect.width / 2,
+                                startAngle: -.pi / 2, endAngle: .pi * 1.5, clockwise: true).cgPath
+        track.path = path
+        arc.path = path
+        label.frame = rect.insetBy(dx: 6, dy: 6)
+    }
+}
+
+// Up to four recent covers in a 2×2 grid.
+private final class MosaicView: UIView {
+    private let cells = (0..<4).map { _ in UIImageView() }
+    private var urls: [URL] = []
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        cells.forEach {
+            $0.contentMode = .scaleAspectFill
+            $0.clipsToBounds = true
+            $0.layer.cornerRadius = 4
+            $0.backgroundColor = UIColor(white: 1, alpha: 0.08)
+            addSubview($0)
+        }
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func set(_ next: [URL]) {
+        guard next != urls else { return }
+        urls = next
+        for (index, cell) in cells.enumerated() {
+            cell.image = nil
+            guard index < next.count else { continue }
+            let url = next[index]
+            ArtworkCache.load(url) { [weak self, weak cell] image in
+                guard let self, self.urls.count > index, self.urls[index] == url else { return }
+                cell?.image = image
+            }
+        }
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let side = min(bounds.height, bounds.width / 2 + 10)
+        let cell = (side - 3) / 2
+        let x0 = bounds.width - side
+        for (index, view) in cells.enumerated() {
+            view.frame = CGRect(x: x0 + CGFloat(index % 2) * (cell + 3), y: CGFloat(index / 2) * (cell + 3), width: cell, height: cell)
+        }
+    }
+}
+
+// A glyph in a soft circle, top-left.
+private func glyphView(_ name: String, tint: UIColor) -> UIView {
+    let holder = UIView()
+    let circle = UIImageView(image: Style.symbol(name, 15, .semibold))
+    circle.tintColor = tint
+    circle.contentMode = .center
+    circle.backgroundColor = tint.withAlphaComponent(0.18)
+    circle.layer.cornerRadius = 17
+    circle.frame = CGRect(x: 0, y: 0, width: 34, height: 34)
+    holder.addSubview(circle)
+    return holder
+}
+
+// TikTok sound finder visual: still bars around a note, in TikTok-ish cyan.
+private final class SoundBarsView: UIView {
+    private let bars = (0..<13).map { _ in UIView() }
+    private let note = UIImageView(image: Style.symbol("music.note", 18, .bold))
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        bars.forEach { $0.backgroundColor = UIColor(red: 0.35, green: 0.9, blue: 0.95, alpha: 0.85); $0.layer.cornerRadius = 1.5; addSubview($0) }
+        note.tintColor = .white
+        note.contentMode = .center
+        note.backgroundColor = UIColor(white: 1, alpha: 0.16)
+        note.layer.cornerRadius = 22
+        addSubview(note)
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let heights: [CGFloat] = [0.2, 0.35, 0.55, 0.8, 0.5, 0.3, 0, 0.3, 0.5, 0.8, 0.55, 0.35, 0.2]
+        let gap = bounds.width / CGFloat(bars.count)
+        for (index, bar) in bars.enumerated() {
+            let h = max(4, bounds.height * 0.7 * heights[index])
+            bar.frame = CGRect(x: gap * CGFloat(index) + gap / 2 - 1.5, y: bounds.midY - h / 2, width: 3, height: h)
+            bar.isHidden = heights[index] == 0
+        }
+        note.frame = CGRect(x: bounds.midX - 22, y: bounds.midY - 22, width: 44, height: 44)
+    }
+}
+
+// The speed slider (Slow · Normal · Fast), wired to the speed & pitch engine.
+private final class SpeedTuner: UIView {
+    let slider = UISlider()
+    private let caption = UILabel()
+    private let ends = (UILabel(), UILabel())
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        slider.minimumValue = 0.75
+        slider.maximumValue = 1.5
+        slider.minimumTrackTintColor = UIColor(red: 0.98, green: 0.72, blue: 0.45, alpha: 1)
+        slider.maximumTrackTintColor = UIColor(white: 1, alpha: 0.18)
+        slider.addTarget(self, action: #selector(changed), for: .valueChanged)
+        addSubview(slider)
+        for (label, text) in [(ends.0, "Slow"), (ends.1, "Fast")] {
+            label.text = text
+            label.font = Style.font(.caption2, 11, .medium, max: 13)
+            label.textColor = Style.tertiary
+            addSubview(label)
+        }
+        ends.1.textAlignment = .right
+        caption.font = Style.font(.caption2, 11, .semibold, monospacedDigits: true, max: 13)
+        caption.textColor = Style.secondary
+        caption.textAlignment = .center
+        addSubview(caption)
+        refresh()
+    }
+    required init?(coder: NSCoder) { fatalError() }
+    func refresh() {
+        let available = SpeedPitch.speedAvailable
+        slider.isEnabled = available
+        if !slider.isTracking { slider.value = Float(SpeedPitch.speed) }
+        caption.text = available ? (SpotifyShortcutRoutes.speedBadge(SpeedPitch.speed) ?? "Normal") : "Unavailable"
+    }
+    @objc private func changed() {
+        let snapped = SpeedPitch.snapped(Double(slider.value))
+        if abs(snapped - SpeedPitch.speed) >= 0.01 { Haptics.tap(); SpeedPitch.speed = snapped }
+        refresh()
+    }
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        slider.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 30)
+        let h: CGFloat = 14
+        ends.0.frame = CGRect(x: 0, y: 32, width: 50, height: h)
+        ends.1.frame = CGRect(x: bounds.width - 50, y: 32, width: 50, height: h)
+        caption.frame = CGRect(x: 50, y: 32, width: bounds.width - 100, height: h)
+    }
+}
+
+private final class BentoHub: UIView {
+    private let tiktok = BentoCard(title: "TikTok Sound")
+    private let speed = BentoCard(title: "Speed")
+    private let liked = BentoCard(title: "Liked Songs")
+    private let equalizer = BentoCard(title: "Equalizer")
+    private let sleep = BentoCard(title: "Sleep Timer")
+    private let offline = BentoCard(title: "Downloads")
+    private let recents = BentoCard(title: "Recents")
+    private let curve = EQCurveView()
+    private let ring = RingView()
+    private let mosaic = MosaicView()
+    private let tuner = SpeedTuner()
+    private let tiktokButton = UIButton(type: .system)
+
+    private static let tallHeight: CGFloat = 178
+    private static let rowHeight: CGFloat = 112
+    private static let gap: CGFloat = 10
+
+    static func preferredHeight(for width: CGFloat) -> CGFloat { tallHeight + gap + rowHeight }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        [tiktok, speed, liked, equalizer, sleep, offline, recents].forEach(addSubview)
+
+        tiktok.accessory = SoundBarsView()
+        tiktok.setSubtitle("Copy a TikTok or Spotify link, then tap")
+        tiktok.onTap = {
+            if let text = UIPasteboard.general.string, let uri = SpotifyShortcutRoutes.uri(fromWebLink: text) {
+                return SpotifyNavigator.open(uri)
+            }
+            TikTokSound.findFromClipboard()
+        }
+
+        speed.accessory = tuner
+        tuner.isUserInteractionEnabled = true  // the slider takes its own touches
+        speed.isAccessibilityElement = false
+        speed.title.textAlignment = .left
+
+        liked.accessory = glyphView("heart.fill", tint: UIColor(red: 0.7, green: 0.55, blue: 1, alpha: 1))
+        liked.setSubtitle("Your saved songs")
+        liked.onTap = { SpotifyNavigator.open("spotify:collection:tracks") }
+
+        equalizer.accessory = curve
+        equalizer.onTap = { [weak self] in
+            guard let self else { return }
+            presentEevee(from: self) { EqualizerSettingsView() }
+        }
+
+        sleep.accessory = ring
+        sleep.menu = { HomeTile.sleepMenu() }
+        sleep.menuOnTap = true
+
+        offline.accessory = glyphView("arrow.down.circle.fill", tint: UIColor(red: 0.75, green: 0.45, blue: 1, alpha: 1))
+        offline.onTap = { SpotifyNavigator.open("spotify:collection:downloads") }
+
+        recents.accessory = mosaic
+        recents.onTap = { SpotifyNavigator.open("spotify:recently-played") }
+        refresh(offline: Connectivity.isOffline)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func applyFonts() { [tiktok, speed, liked, equalizer, sleep, offline, recents].forEach { $0.applyFonts() } }
+
+    func refresh(offline isOffline: Bool) {
+        let eq = UserDefaults.equalizerOptions
+        curve.set(eq.gains, on: eq.enabled)
+        let preset = Equalizer.presets.first { $0.gains == eq.gains }?.name ?? "Custom"
+        equalizer.setSubtitle(eq.enabled ? preset : "Off")
+
+        switch SleepFade.state {
+        case .off:
+            ring.set(fraction: 0, text: nil)
+            sleep.setSubtitle("15m · 30m · End of track")
+        case .endOfTrack:
+            ring.set(fraction: 1, text: "End")
+            sleep.setSubtitle("After this track")
+        case .at(let date):
+            let left = max(0, date.timeIntervalSinceNow)
+            let minutes = Int(ceil(left / 60))
+            ring.set(fraction: CGFloat(min(1, left / 3600)), text: minutes >= 60 ? "\(minutes / 60)h" : "\(minutes)m")
+            sleep.setSubtitle("\(minutes) min left")
+        }
+
+        offline.setSubtitle(isOffline ? "You're offline: play these" : "Saved for offline")
+        offline.layer.borderWidth = 0
+
+        let recent = ListeningLog.recents
+        mosaic.set(recent.prefix(4).compactMap { $0.artwork.flatMap(SpotifyPlayback.imageURL) })
+        recents.setSubtitle(recent.first.map { "Last played " + HomeMoment.ago($0.lastPlayed).lowercased() } ?? "Nothing yet")
+
+        tuner.refresh()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let w = bounds.width, gap = Self.gap
+        let left = floor((w - gap) * 0.42)
+        let right = w - left - gap
+        let half = (Self.tallHeight - gap) / 2
+        Style.place(tiktok, CGRect(x: 0, y: 0, width: left, height: Self.tallHeight))
+        Style.place(speed, CGRect(x: left + gap, y: 0, width: right, height: half))
+        Style.place(liked, CGRect(x: left + gap, y: half + gap, width: right, height: half))
+        let y = Self.tallHeight + gap
+        let cell = (w - gap * 3) / 4
+        for (index, card) in [equalizer, sleep, offline, recents].enumerated() {
+            Style.place(card, CGRect(x: CGFloat(index) * (cell + gap), y: y, width: cell, height: Self.rowHeight))
+        }
+    }
+}
+
+// MARK: - Player parts
+
+// A waveform-style progress bar. Spotify gives no real waveform, so the bar heights are a fixed
+// pattern seeded by the track (the same song always looks the same); played bars take the accent.
+private final class WaveformView: UIView {
+    private let played = CAGradientLayer()
+    private let playedMask = CAShapeLayer()
+    private let rest = CAShapeLayer()
+    private var heights: [CGFloat] = []
+    private var seedKey = ""
+    private var fraction: CGFloat = 0
+    var color: UIColor = Style.green { didSet { applyColor() } }
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        isUserInteractionEnabled = false
+        rest.fillColor = UIColor(white: 1, alpha: 0.22).cgColor
+        layer.addSublayer(rest)
+        played.startPoint = CGPoint(x: 0, y: 0.5)
+        played.endPoint = CGPoint(x: 1, y: 0.5)
+        played.mask = playedMask
+        layer.addSublayer(played)
+        applyColor()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func applyColor() {
+        var h: CGFloat = 0, sat: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
+        color.getHue(&h, saturation: &sat, brightness: &b, alpha: &a)
+        let shifted = UIColor(hue: (h + 0.12).truncatingRemainder(dividingBy: 1), saturation: sat, brightness: b, alpha: 1)
+        played.colors = [color.cgColor, shifted.cgColor]
+    }
+
+    func seed(_ key: String) {
+        guard key != seedKey else { return }
+        seedKey = key
+        var state = UInt64(truncatingIfNeeded: key.utf8.reduce(5381) { ($0 << 5) &+ $0 &+ Int($1) })
+        heights = (0..<44).map { index in
+            state = state &* 6364136223846793005 &+ 1442695040888963407
+            let noise = CGFloat((state >> 33) % 1000) / 1000
+            let envelope = 0.55 + 0.45 * sin(CGFloat(index) / 44 * .pi)
+            return max(0.15, min(1, noise * envelope + 0.12))
+        }
+        setNeedsLayout()
+    }
+
+    func set(progress: CGFloat) {
+        let clamped = max(0, min(1, progress))
+        guard abs(clamped - fraction) > 0.002 else { return }
+        fraction = clamped
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard !heights.isEmpty, bounds.width > 0 else { return }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        let slot = bounds.width / CGFloat(heights.count)
+        let bar = max(1.5, slot * 0.55)
+        let split = bounds.width * fraction
+        let playedPath = UIBezierPath(), restPath = UIBezierPath()
+        for (index, height) in heights.enumerated() {
+            let h = bounds.height * height
+            let rect = CGRect(x: slot * CGFloat(index) + (slot - bar) / 2, y: (bounds.height - h) / 2, width: bar, height: h)
+            (rect.midX <= split ? playedPath : restPath).append(UIBezierPath(roundedRect: rect, cornerRadius: bar / 2))
+        }
+        played.frame = bounds
+        playedMask.path = playedPath.cgPath
+        rest.frame = bounds
+        rest.path = restPath.cgPath
+        CATransaction.commit()
+    }
+}
+
+// The system output picker (AirPlay / Bluetooth) as a pill showing where audio is going.
+private final class OutputPill: UIView {
+    private let glass = UIView()
+    private let picker = AVRoutePickerView()
+    private let label = UILabel()
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        glass.backgroundColor = UIColor(white: 1, alpha: 0.12)
+        glass.layer.borderWidth = 0.75
+        glass.layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
+        glass.isUserInteractionEnabled = false
+        addSubview(glass)
+        picker.tintColor = Style.primary
+        picker.activeTintColor = Style.green
+        picker.prioritizesVideoDevices = false
+        addSubview(picker)
+        label.font = Style.font(.caption1, 12, .medium, max: 14)
+        label.textColor = Style.primary
+        label.isUserInteractionEnabled = false
+        addSubview(label)
+        refresh()
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func refresh() {
+        let name = AVAudioSession.sharedInstance().currentRoute.outputs.first.map { output -> String in
+            output.portType == .builtInSpeaker || output.portType == .builtInReceiver ? "iPhone" : output.portName
+        } ?? "iPhone"
+        if label.text != name { label.text = name; accessibilityLabel = "Output: \(name)"; setNeedsLayout() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        glass.frame = bounds
+        glass.layer.cornerRadius = bounds.height / 2
+        // The picker's own button covers the whole pill, so a tap anywhere opens the system sheet.
+        picker.frame = bounds
+        label.frame = CGRect(x: 28, y: 0, width: max(0, bounds.width - 34), height: bounds.height)
+        label.isHidden = bounds.width < 60
+    }
+}
+
+// The next queued tracks under the player; taps open the queue.
+private final class UpNextStrip: UIControl {
+    private let divider = UIView()
+    private let caption = UILabel()
+    private let items = (0..<2).map { _ in (art: UIImageView(), title: UILabel(), artist: UILabel()) }
+    private let arrow = UIImageView(image: Style.symbol("chevron.right", 13, .semibold))
+    private let empty = UILabel()
+    private var shownURLs: [URL?] = []
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        divider.backgroundColor = Style.hairline
+        divider.isUserInteractionEnabled = false
+        addSubview(divider)
+        caption.text = "UP NEXT"
+        caption.font = Style.font(.caption2, 11, .bold, max: 13)
+        caption.textColor = Style.tertiary
+        addSubview(caption)
+        for item in items {
+            item.art.contentMode = .scaleAspectFill
+            item.art.clipsToBounds = true
+            item.art.layer.cornerRadius = 5
+            item.art.backgroundColor = UIColor(white: 1, alpha: 0.08)
+            item.title.font = Style.font(.footnote, 13, .semibold, max: 15)
+            item.title.textColor = Style.primary
+            item.artist.font = Style.font(.caption2, 11, .regular, max: 13)
+            item.artist.textColor = Style.secondary
+            [item.art, item.title, item.artist].forEach { $0.isUserInteractionEnabled = false; addSubview($0) }
+        }
+        empty.text = "Open the queue"
+        empty.font = Style.font(.footnote, 13, .medium, max: 15)
+        empty.textColor = Style.secondary
+        addSubview(empty)
+        arrow.tintColor = Style.tertiary
+        addSubview(arrow)
+        [caption, empty, arrow].forEach { $0.isUserInteractionEnabled = false }
+        isAccessibilityElement = true
+        accessibilityTraits = .button
+        addTarget(self, action: #selector(tapped), for: .touchUpInside)
+        update(nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(_ tracks: [(title: String, artist: String, artwork: URL?)]?) {
+        let list = tracks ?? []
+        empty.isHidden = !list.isEmpty
+        for (index, item) in items.enumerated() {
+            let hidden = index >= list.count
+            [item.art, item.title, item.artist].forEach { $0.isHidden = hidden }
+            guard !hidden else { continue }
+            item.title.text = list[index].title
+            item.artist.text = list[index].artist
+        }
+        let urls = list.map(\.artwork)
+        if urls != shownURLs {
+            shownURLs = urls
+            for (index, item) in items.enumerated() {
+                item.art.image = nil
+                guard index < urls.count, let url = urls[index] else { continue }
+                ArtworkCache.load(url) { [weak self, weak art = item.art] image in
+                    guard let self, self.shownURLs.count > index, self.shownURLs[index] == url else { return }
+                    art?.image = image
+                }
+            }
+        }
+        accessibilityLabel = list.isEmpty ? "Open the queue" : "Up next: " + list.map { "\($0.title) by \($0.artist)" }.joined(separator: ", ")
+        setNeedsLayout()
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        let pad: CGFloat = 14
+        divider.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 1 / UIScreen.main.scale)
+        caption.sizeToFit()
+        caption.frame.origin = CGPoint(x: pad, y: (bounds.height - caption.frame.height) / 2)
+        arrow.frame = CGRect(x: bounds.width - pad - 12, y: (bounds.height - 16) / 2, width: 12, height: 16)
+        let start = caption.frame.maxX + 12
+        empty.frame = CGRect(x: start, y: 0, width: arrow.frame.minX - start - 8, height: bounds.height)
+        let slot = (arrow.frame.minX - 8 - start) / 2
+        for (index, item) in items.enumerated() {
+            let x = start + CGFloat(index) * slot
+            item.art.frame = CGRect(x: x, y: (bounds.height - 34) / 2, width: 34, height: 34)
+            let textX = item.art.frame.maxX + 8
+            let textW = max(0, x + slot - textX - 8)
+            item.title.frame = CGRect(x: textX, y: bounds.height / 2 - 16, width: textW, height: 17)
+            item.artist.frame = CGRect(x: textX, y: bounds.height / 2 + 1, width: textW, height: 15)
+        }
+    }
+
+    @objc private func tapped() { Haptics.tap(); SpotifyNavigator.open("spotify:internal:now-playing-queue") }
 }
 
 // MARK: - Tiles
@@ -1649,7 +2411,7 @@ private final class HomeTile: UIControl {
         }
     }
 
-    private static func sleepMenu() -> UIMenu {
+    fileprivate static func sleepMenu() -> UIMenu {
         let set: (String, Int) -> UIAction = { title, minutes in
             UIAction(title: title) { _ in
                 Haptics.success(); SleepFade.setTimer(minutes: minutes)
@@ -1691,7 +2453,7 @@ private final class HomeTile: UIControl {
         return UIMenu(title: "", children: [UIMenu(title: "Speed", options: .displayInline, children: speeds), open])
     }
 
-    private static func searchMenu() -> UIMenu {
+    fileprivate static func searchMenu() -> UIMenu {
         var items: [UIMenuElement] = []
         if let text = UIPasteboard.general.string?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
            !text.contains("://"), text.count <= 120 {

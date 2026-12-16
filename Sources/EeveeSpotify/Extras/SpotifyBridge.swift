@@ -216,6 +216,18 @@ enum SpotifyPlayback {
     }
 
     static var player: NSObject? { statefulPlayer.map { $0 as AnyObject } as? NSObject }
+
+    // The next couple of queued tracks, when Spotify exposes them (nil otherwise, so the strip hides).
+    static func upNext(_ limit: Int = 2) -> [(title: String, artist: String, artwork: URL?)]? {
+        let list = (ObjCCall.object(state, "nextTracks") ?? ObjCCall.object(player, "nextTracks")) as? [NSObject]
+        guard let list, !list.isEmpty else { return nil }
+        let tracks: [(title: String, artist: String, artwork: URL?)] = list.prefix(limit).compactMap { track in
+            guard let title = ObjCCall.string(track, "trackTitle"), !title.isEmpty else { return nil }
+            let art = ["spt_coverArtURL", "imageURL"].lazy.compactMap { ObjCCall.string(track, $0).flatMap(imageURL) }.first
+            return (title, ObjCCall.string(track, "artistName") ?? "", art)
+        }
+        return tracks.isEmpty ? nil : tracks
+    }
     static var state: NSObject? { ObjCCall.object(player, "playerState") }
 
     static var isPaused: Bool {
