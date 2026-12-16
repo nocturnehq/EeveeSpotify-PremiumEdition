@@ -250,78 +250,17 @@ private enum EeveeSheet {
     }
 }
 
-// MARK: - Aura
-
-// A soft glow in the playing artwork's colour behind the whole header, reaching up under
-// Spotify's pill bar so the top of Home takes on the song's mood. Never takes touches.
-private final class HomeAura: UIView {
-    static let overhang: CGFloat = 160
-    override class var layerClass: AnyClass { CAGradientLayer.self }
-    private var gradient: CAGradientLayer { layer as! CAGradientLayer }
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        isUserInteractionEnabled = false
-        isAccessibilityElement = false
-        gradient.startPoint = CGPoint(x: 0.5, y: 0)
-        gradient.endPoint = CGPoint(x: 0.5, y: 1)
-        gradient.locations = [0, 0.45, 1]
-        gradient.colors = Self.colors(nil)
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    static func colors(_ color: UIColor?) -> [CGColor] {
-        let base = color ?? Style.green
-        return [base.withAlphaComponent(color == nil ? 0.10 : 0.30).cgColor,
-                base.withAlphaComponent(color == nil ? 0.04 : 0.12).cgColor,
-                UIColor.clear.cgColor]
-    }
-
-    func setColor(_ color: UIColor?) {
-        let colors = Self.colors(color)
-        guard !Style.reduceMotion else { gradient.colors = colors; return }
-        let fade = CABasicAnimation(keyPath: "colors")
-        fade.fromValue = gradient.colors
-        fade.toValue = colors
-        fade.duration = 0.9
-        fade.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        gradient.colors = colors
-        gradient.add(fade, forKey: "colors")
-    }
-}
-
-extension UIColor {
-    fileprivate func lighter(_ amount: CGFloat) -> UIColor {
-        var h: CGFloat = 0, s: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        guard getHue(&h, saturation: &s, brightness: &b, alpha: &a) else { return self }
-        return UIColor(hue: h, saturation: max(0, s - amount * 0.4), brightness: min(1, b + amount), alpha: a)
-    }
-}
-
-private extension HomeMoment {
-    var tint: UIColor {
-        switch kind {
-        case .morning: return UIColor(red: 1, green: 0.78, blue: 0.35, alpha: 1)
-        case .afternoon: return UIColor(red: 1, green: 0.85, blue: 0.3, alpha: 1)
-        case .evening: return UIColor(red: 1, green: 0.55, blue: 0.4, alpha: 1)
-        case .night: return UIColor(red: 0.65, green: 0.7, blue: 1, alpha: 1)
-        }
-    }
-}
-
 // MARK: - Header
 
 final class EeveeHomeHeader: UIView {
     var onHeightChange: (() -> Void)?
 
-    private let aura = HomeAura()
-    private let greetingSymbol = UIImageView()
     private let greeting = UILabel()
     private let sublineIcon = UIImageView()
     private let subline = UILabel()
     private let hero = HeroCard()
     private var tiles: [HomeTile] = []
+    private let tilesScroll = UIScrollView()
     private let recentsHeader = SectionHeader(title: "Jump back in", action: "See all")
     private let recentsScroll = UIScrollView()
     private var recentCards: [RecentCard] = []
@@ -352,7 +291,6 @@ final class EeveeHomeHeader: UIView {
         clipsToBounds = false
         overrideUserInterfaceStyle = .dark
         Haptics.enabled = options.homeHaptics
-        addSubview(aura)
 
         greeting.textColor = Style.primary
         greeting.adjustsFontSizeToFitWidth = true
@@ -363,21 +301,19 @@ final class EeveeHomeHeader: UIView {
         subline.minimumScaleFactor = 0.8
         sublineIcon.contentMode = .center
         sublineIcon.tintColor = Style.green
-        greetingSymbol.contentMode = .center
-        greetingSymbol.isAccessibilityElement = false
-        [greetingSymbol, greeting, sublineIcon, subline].forEach(addSubview)
+        [greeting, sublineIcon, subline].forEach(addSubview)
 
         hero.onPin = { [weak self] in self?.togglePin() }
-        hero.onAccent = { [weak self] color in self?.aura.setColor(color) }
         addSubview(hero)
 
         tiles = HomeTile.Kind.allCases.map { kind in
             let tile = HomeTile(kind)
-            addSubview(tile)
+            tilesScroll.addSubview(tile)
             return tile
         }
+        addSubview(tilesScroll)
 
-        for scroll in [recentsScroll, pinnedScroll] {
+        for scroll in [tilesScroll, recentsScroll, pinnedScroll] {
             scroll.showsHorizontalScrollIndicator = false
             scroll.alwaysBounceHorizontal = true
             scroll.clipsToBounds = false
@@ -459,9 +395,9 @@ final class EeveeHomeHeader: UIView {
 
     private func views(of section: HomeSection) -> [UIView] {
         switch section {
-        case .greeting: return [greetingSymbol, greeting, sublineIcon, subline]
+        case .greeting: return [greeting, sublineIcon, subline]
         case .nowPlaying: return [hero]
-        case .shortcuts: return tiles
+        case .shortcuts: return [tilesScroll]
         case .recents: return [recentsHeader, recentsScroll]
         case .pinned: return [pinnedHeader, pinnedScroll]
         case .stats: return [statsHeader, statsCard]
@@ -473,9 +409,7 @@ final class EeveeHomeHeader: UIView {
         switch section {
         case .greeting: return ceil(greeting.font.lineHeight) + 2 + ceil(subline.font.lineHeight)
         case .nowPlaying: return HeroCard.preferredHeight(for: width)
-        case .shortcuts:
-            let rows = CGFloat((HomeTile.Kind.allCases.count + 2) / 3)
-            return HomeTile.preferredHeight * rows + 10 * (rows - 1)
+        case .shortcuts: return HomeTile.preferredHeight + 6
         case .recents: return headed + RecentCard.height
         case .pinned: return headed + PinChip.height
         case .stats: return headed + StatsCard.preferredHeight
@@ -500,8 +434,6 @@ final class EeveeHomeHeader: UIView {
         let m = Style.margin
         let w = bounds.width - m * 2
         let shown = sections
-        aura.frame = CGRect(x: 0, y: -HomeAura.overhang, width: bounds.width, height: bounds.height + HomeAura.overhang)
-        sendSubviewToBack(aura)
         for section in HomeSection.allCases where !shown.contains(section) {
             views(of: section).forEach { $0.isHidden = true }
         }
@@ -528,9 +460,7 @@ final class EeveeHomeHeader: UIView {
     private func layoutGreeting(y: CGFloat, width w: CGFloat) {
         let m = Style.margin
         let titleHeight = ceil(greeting.font.lineHeight)
-        let symbolWidth = ceil(greeting.font.pointSize * 1.05)
-        Style.place(greetingSymbol, CGRect(x: m, y: y, width: symbolWidth, height: titleHeight))
-        Style.place(greeting, CGRect(x: m + symbolWidth + 8, y: y, width: w - symbolWidth - 8, height: titleHeight))
+        Style.place(greeting, CGRect(x: m, y: y, width: w, height: titleHeight))
         let lineY = y + titleHeight + 2
         let lineHeight = ceil(subline.font.lineHeight)
         sublineIcon.isHidden = !offline
@@ -541,19 +471,22 @@ final class EeveeHomeHeader: UIView {
 
     private func layoutTiles(y: CGFloat, width w: CGFloat) {
         let m = Style.margin
-        let columns: CGFloat = 3
-        let spacing: CGFloat = 10
-        let tileWidth = floor((w - spacing * (columns - 1)) / columns)
         let height = HomeTile.preferredHeight
+        // Badges sit a little above the circles, so the row starts 6 pt lower than the section.
+        Style.place(tilesScroll, CGRect(x: 0, y: y, width: bounds.width, height: height + 6))
         // Offline, Downloads moves to the front: it's the one place that still plays.
         let ordered = offline
             ? tiles.sorted { ($0.kind == .downloads ? 0 : 1, $0.kind.order) < ($1.kind == .downloads ? 0 : 1, $1.kind.order) }
             : tiles
-        for (index, tile) in ordered.enumerated() {
-            let row = CGFloat(index / 3), column = CGFloat(index % 3)
-            Style.place(tile, CGRect(x: m + column * (tileWidth + spacing), y: y + row * (height + spacing),
-                                     width: tileWidth, height: height))
+        // Fit five across when there's room; the rest scroll in from the right.
+        let visible: CGFloat = 5
+        let spacing = max(4, (w - HomeTile.width * visible) / (visible - 1))
+        var x = m - (HomeTile.width - HomeTile.circle) / 2
+        for tile in ordered {
+            Style.place(tile, CGRect(x: x, y: 6, width: HomeTile.width, height: height))
+            x += HomeTile.width + spacing
         }
+        tilesScroll.contentSize = CGSize(width: x - spacing + m, height: height + 6)
     }
 
     private func layoutRow(_ header: SectionHeader, _ scroll: UIScrollView, _ items: [UIView],
@@ -649,11 +582,8 @@ final class EeveeHomeHeader: UIView {
     }
 
     private func applyFonts() {
-        greeting.font = Style.font(.largeTitle, 32, .heavy, rounded: true, max: 44)
-        let moment = HomeMoment(hour: Calendar.current.component(.hour, from: Date()))
-        greetingSymbol.image = Style.symbol(moment.symbol, greeting.font.pointSize * 0.72, .semibold)
-        greetingSymbol.tintColor = moment.tint
-        subline.font = Style.font(.subheadline, 14, .semibold, max: 19)
+        greeting.font = Style.font(.title1, 26, .bold, max: 34)
+        subline.font = Style.font(.footnote, 13, .medium, max: 17)
         sublineIcon.image = Style.symbol("wifi.slash", subline.font.pointSize * 0.85)
     }
 
@@ -665,11 +595,7 @@ final class EeveeHomeHeader: UIView {
         if options.homeGreeting {
             let hour = Calendar.current.component(.hour, from: Date())
             let moment = HomeMoment(hour: hour)
-            if greeting.text != moment.greeting {
-                greeting.text = moment.greeting
-                greetingSymbol.image = Style.symbol(moment.symbol, greeting.font.pointSize * 0.72, .semibold)
-                greetingSymbol.tintColor = moment.tint
-            }
+            if greeting.text != moment.greeting { greeting.text = moment.greeting }
             let line = offline ? "Offline · your downloads are ready"
                 : { () -> String in
                     let summary = ListeningLog.summary
@@ -1094,7 +1020,6 @@ private final class HeroContentView: UIView {
 
 private final class HeroCard: UIControl {
     var onPin: (() -> Void)?
-    var onAccent: ((UIColor?) -> Void)?
     var actionsEnabled = true {
         didSet { isContextMenuInteractionEnabled = actionsEnabled }
     }
@@ -1134,25 +1059,23 @@ private final class HeroCard: UIControl {
     private var shownArtwork: URL?
     private var artworkAccent: UIColor?
 
-    static let radius: CGFloat = 26
-    private static let pad: CGFloat = 16
-    private static let artSide: CGFloat = 92
-    private static let controlRow: CGFloat = 46
+    // One compact row: cover, title and artist, next and play; a hairline of progress underneath.
+    static let radius: CGFloat = 20
+    private static let pad: CGFloat = 12
+    private static let artSide: CGFloat = 56
 
     static func preferredHeight(for width: CGFloat) -> CGFloat {
-        let text = ceil(Style.font(.caption2, 11, .bold, max: 14).lineHeight)
-            + ceil(Style.font(.title3, 19, .bold, rounded: true, max: 25).lineHeight)
-            + ceil(Style.font(.subheadline, 14, .medium, max: 18).lineHeight)
-            + ceil(Style.font(.footnote, 12, .medium, max: 15).lineHeight) + 10
-        return pad + max(artSide, text) + 14 + controlRow + pad
+        let text = ceil(Style.font(.headline, 16, .semibold, max: 20).lineHeight)
+            + ceil(Style.font(.subheadline, 14, .regular, max: 18).lineHeight) + 2
+        return pad + max(artSide, text) + 10 + 3 + pad
     }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        layer.shadowColor = Style.green.cgColor
-        layer.shadowOpacity = 0.28
-        layer.shadowRadius = 22
-        layer.shadowOffset = CGSize(width: 0, height: 10)
+        layer.shadowColor = UIColor.black.cgColor
+        layer.shadowOpacity = 0.25
+        layer.shadowRadius = 14
+        layer.shadowOffset = CGSize(width: 0, height: 6)
 
         // Keep the background and controls in one rounded coordinate space. Native
         // glass lenses may draw past their frames; the card owns their visible bounds.
@@ -1172,6 +1095,8 @@ private final class HeroCard: UIControl {
 
         backdrop.contentMode = .scaleAspectFill
         backdrop.clipsToBounds = true
+        // Only a hint of the cover's colour: at full strength it turned the card muddy.
+        backdrop.alpha = 0.4
         surface.addSubview(backdrop)
         surface.addSubview(glass)
         wash.startPoint = CGPoint(x: 0, y: 0)
@@ -1186,7 +1111,7 @@ private final class HeroCard: UIControl {
         content.addSubview(artworkFrame)
         artwork.contentMode = .scaleAspectFill
         artwork.clipsToBounds = true
-        artwork.layer.cornerRadius = 16
+        artwork.layer.cornerRadius = 10
         artwork.layer.cornerCurve = .continuous
         artwork.backgroundColor = UIColor(white: 1, alpha: 0.08)
         artworkFrame.addSubview(artwork)
@@ -1247,8 +1172,8 @@ private final class HeroCard: UIControl {
 
     func applyFonts() {
         overline.font = Style.font(.caption2, 11, .bold, max: 14)
-        title.font = Style.font(.title3, 19, .bold, rounded: true, max: 25)
-        subtitle.font = Style.font(.subheadline, 14, .medium, max: 18)
+        title.font = Style.font(.headline, 16, .semibold, max: 20)
+        subtitle.font = Style.font(.subheadline, 14, .regular, max: 18)
         context.font = Style.font(.footnote, 12, .medium, max: 15)
         elapsed.font = Style.font(.caption2, 11, .semibold, monospacedDigits: true, max: 13)
         remaining.font = elapsed.font
@@ -1280,45 +1205,25 @@ private final class HeroCard: UIControl {
         artworkFrame.frame = CGRect(x: pad, y: pad, width: side, height: side)
         artwork.frame = artworkFrame.bounds
         emptyGlyph.frame = artwork.bounds
-        artworkFrame.layer.shadowPath = UIBezierPath(roundedRect: artworkFrame.bounds, cornerRadius: 16).cgPath
+        artworkFrame.layer.shadowPath = UIBezierPath(roundedRect: artworkFrame.bounds, cornerRadius: 10).cgPath
 
-        let x = artworkFrame.frame.maxX + 14
-        let w = bounds.width - x - pad
-        pinGlass.frame = CGRect(x: bounds.width - pad - 38, y: pad + 6, width: 32, height: 32)
-        Style.place(pinButton, pinGlass.frame.insetBy(dx: -6, dy: -6))
-        let trailing = pinGlass.isHidden ? bounds.width - pad : pinGlass.frame.minX - 6
-
-        var y = pad
-        let overlineHeight = ceil(overline.font.lineHeight)
-        bars.frame = CGRect(x: x, y: y + (overlineHeight - 10) / 2, width: 11.5, height: 10)
-        let overlineX = bars.isHidden ? x : bars.frame.maxX + 6
-        overline.frame = CGRect(x: overlineX, y: y, width: max(0, trailing - overlineX), height: overlineHeight)
-        y += overlineHeight + 4
+        // Transport on the right, vertically centred on the cover.
+        let play: CGFloat = 40
+        let midY = artworkFrame.frame.midY
+        Style.place(playButton, CGRect(x: bounds.width - pad - play, y: midY - play / 2, width: play, height: play))
+        nextButton.frame = CGRect(x: playButton.frame.minX - 44, y: midY - 20, width: 40, height: 40)
+        let x = artworkFrame.frame.maxX + 12
+        let trailing = (playButton.isHidden ? bounds.width - pad : nextButton.frame.minX) - 6
         let titleHeight = ceil(title.font.lineHeight)
-        title.frame = CGRect(x: x, y: y, width: max(0, trailing - x), height: titleHeight)
-        y += titleHeight + 2
         let subtitleHeight = ceil(subtitle.font.lineHeight)
-        subtitle.frame = CGRect(x: x, y: y, width: w, height: subtitleHeight)
-        y += subtitleHeight + 4
-        context.frame = CGRect(x: x, y: y, width: w, height: ceil(context.font.lineHeight))
+        let top = midY - (titleHeight + 2 + subtitleHeight) / 2
+        title.frame = CGRect(x: x, y: top, width: max(0, trailing - x), height: titleHeight)
+        subtitle.frame = CGRect(x: x, y: top + titleHeight + 2, width: max(0, trailing - x), height: subtitleHeight)
+        progress.frame = CGRect(x: pad, y: bounds.height - pad - 3, width: bounds.width - pad * 2, height: 3)
 
-        // Bottom row: progress and times on the left, transport on the right; or, with nothing
-        // playing, two shortcuts that start something.
-        let rowY = bounds.height - pad - Self.controlRow
-        let play: CGFloat = 46
-        Style.place(playButton, CGRect(x: bounds.width - pad - play, y: rowY, width: play, height: play))
-        nextButton.frame = CGRect(x: bounds.width - pad - play - 44, y: rowY + 3, width: 40, height: 40)
-        previousButton.frame = CGRect(x: nextButton.frame.minX - 42, y: rowY + 3, width: 40, height: 40)
-        let trackWidth = max(40, previousButton.frame.minX - pad - 10)
-        let timeHeight = ceil(elapsed.font.lineHeight)
-        let trackY = rowY + (Self.controlRow - 4 - 6 - timeHeight) / 2
-        progress.frame = CGRect(x: pad, y: trackY, width: trackWidth, height: 4)
-        elapsed.frame = CGRect(x: pad, y: trackY + 10, width: trackWidth / 2, height: timeHeight)
-        remaining.frame = CGRect(x: pad + trackWidth / 2, y: trackY + 10, width: trackWidth / 2, height: timeHeight)
-
-        let half = (bounds.width - pad * 2 - 10) / 2
-        Style.place(recentsButton, CGRect(x: pad, y: rowY + 1, width: half, height: 44))
-        Style.place(likedButton, CGRect(x: pad + half + 10, y: rowY + 1, width: half, height: 44))
+        // Dropped from the compact card (the mini player and long-press menu cover them).
+        for view in [overline, context, bars, pinButton, pinGlass, previousButton, elapsed, remaining,
+                     recentsButton, likedButton] as [UIView] { view.isHidden = true }
     }
 
     func update(_ info: NowPlayingInfo?, pinned: Bool, timing: (position: Double, duration: Double)?) {
@@ -1331,15 +1236,9 @@ private final class HeroCard: UIControl {
         shownEmpty = info == nil
         let empty = info == nil
 
-        for view in [playButton, previousButton, nextButton, progress, elapsed, remaining] as [UIView] { view.isHidden = empty }
-        recentsButton.isHidden = !empty
-        likedButton.isHidden = !empty
+        for view in [playButton, nextButton, progress] as [UIView] { view.isHidden = empty }
         emptyGlyph.isHidden = !empty
-        bars.isHidden = empty
-        let canPin = !(info?.contextURI?.isEmpty ?? true)
-        if pinButton.isHidden == canPin { setNeedsLayout() }
-        pinButton.isHidden = !canPin
-        pinGlass.isHidden = !canPin
+        setNeedsLayout()
         pinButton.setImage(Style.symbol(pinned ? "pin.fill" : "pin", 13), for: .normal)
         pinButton.accessibilityLabel = pinned ? "Unpin from Home" : "Pin to Home"
         if let wasPinned, wasPinned != pinned, !Style.reduceMotion {
@@ -1350,7 +1249,7 @@ private final class HeroCard: UIControl {
         guard let info else {
             overline.text = "READY WHEN YOU ARE"
             title.text = "Nothing playing"
-            subtitle.text = "Start something from your recents"
+            subtitle.text = "Tap to open your recents"
             context.text = nil
             artwork.image = nil
             shownArtwork = nil
@@ -1413,24 +1312,17 @@ private final class HeroCard: UIControl {
     }
 
     private func applyAccent(_ color: UIColor?) {
-        onAccent?(color)
         let color = color ?? Style.green
         let strong = tintsFromArtwork && artworkAccent != nil
-        let colors = [color.withAlphaComponent(strong ? 0.42 : 0.22).cgColor,
-                      color.withAlphaComponent(0.08).cgColor,
-                      UIColor.black.withAlphaComponent(0.32).cgColor]
+        let colors = [color.withAlphaComponent(strong ? 0.22 : 0.10).cgColor,
+                      color.withAlphaComponent(0.04).cgColor,
+                      UIColor.black.withAlphaComponent(0.45).cgColor]
         let fade = CABasicAnimation(keyPath: "colors")
         fade.fromValue = wash.colors
         fade.toValue = colors
         fade.duration = 0.6
         wash.colors = colors
         wash.add(fade, forKey: "colors")
-        let glow = CABasicAnimation(keyPath: "shadowColor")
-        glow.fromValue = layer.shadowColor
-        glow.toValue = color.cgColor
-        glow.duration = 0.6
-        layer.shadowColor = color.cgColor
-        layer.add(glow, forKey: "glow")
         bars.color = color
         progress.color = color
     }
@@ -1549,6 +1441,17 @@ private final class HomeTile: UIControl {
             }
         }
 
+        // Under the round buttons: one short word each, so nothing truncates.
+        var shortTitle: String {
+            switch self {
+            case .liked: return "Liked"
+            case .sleep: return "Sleep"
+            case .tiktok: return "TikTok"
+            case .library: return "Library"
+            default: return title
+            }
+        }
+
         var symbol: String {
             switch self {
             case .liked: return "heart.fill"
@@ -1592,15 +1495,17 @@ private final class HomeTile: UIControl {
         }
     }
 
+    // A round glass button with its name underneath, like a Control Center toggle.
+    static let circle: CGFloat = 58
+    static let width: CGFloat = 74
     static var preferredHeight: CGFloat {
-        max(78, 12 + 30 + 8 + ceil(Style.font(.footnote, 13, .semibold, max: 16).lineHeight) + 10)
+        circle + 7 + ceil(Style.font(.caption1, 12, .medium, max: 14).lineHeight)
     }
 
     let kind: Kind
-    private let glass = makeGlass(radius: 20)
+    private let glass = makeGlass(radius: HomeTile.circle / 2)
     private let highlight = UIView()
     private let iconWell = UIView()
-    private let wellGradient = CAGradientLayer()
     private let icon = UIImageView()
     private let label = UILabel()
     private let detail = UILabel()
@@ -1611,41 +1516,34 @@ private final class HomeTile: UIControl {
         super.init(frame: .zero)
         addSubview(glass)
         highlight.isUserInteractionEnabled = false
-        highlight.layer.cornerRadius = 20
-        highlight.layer.cornerCurve = .continuous
+        highlight.layer.cornerRadius = Self.circle / 2
         highlight.layer.borderColor = kind.tint.cgColor
         highlight.backgroundColor = kind.tint.withAlphaComponent(0.14)
         highlight.alpha = 0
         addSubview(highlight)
 
-        // An app-icon style squircle: a lit-from-above gradient of the tint, white glyph.
-        iconWell.backgroundColor = kind.tint
-        wellGradient.colors = [kind.tint.lighter(0.22).cgColor, kind.tint.cgColor]
-        wellGradient.startPoint = CGPoint(x: 0.5, y: 0)
-        wellGradient.endPoint = CGPoint(x: 0.5, y: 1)
-        wellGradient.cornerRadius = 9
-        wellGradient.cornerCurve = .continuous
-        iconWell.layer.insertSublayer(wellGradient, at: 0)
+        // The glyph alone, in its colour, on plain glass: no coloured squircles.
         glass.layer.borderWidth = 0.5
         glass.layer.borderColor = UIColor(white: 1, alpha: 0.10).cgColor
-        iconWell.layer.cornerRadius = 9
-        iconWell.layer.cornerCurve = .continuous
         iconWell.isUserInteractionEnabled = false
         addSubview(iconWell)
-        icon.image = Style.symbol(kind.symbol, 14)
-        icon.tintColor = .white
+        icon.image = Style.symbol(kind.symbol, 20, .semibold)
+        icon.tintColor = kind.tint
         icon.contentMode = .center
         iconWell.addSubview(icon)
 
-        label.text = kind.title
-        label.textColor = Style.primary
+        label.text = kind.shortTitle
+        label.textColor = Style.secondary
+        label.textAlignment = .center
         label.adjustsFontSizeToFitWidth = true
-        label.minimumScaleFactor = 0.75
+        label.minimumScaleFactor = 0.8
         addSubview(label)
-        detail.textColor = kind.tint
-        detail.textAlignment = .right
-        detail.adjustsFontSizeToFitWidth = true
-        detail.minimumScaleFactor = 0.8
+        // Live detail ("2 next", "12 min", "1.25×") as a small badge on the circle's corner.
+        detail.textColor = .black
+        detail.backgroundColor = kind.tint
+        detail.textAlignment = .center
+        detail.layer.cornerRadius = 9
+        detail.layer.masksToBounds = true
         detail.isHidden = true
         addSubview(detail)
         applyFonts()
@@ -1670,8 +1568,8 @@ private final class HomeTile: UIControl {
     required init?(coder: NSCoder) { fatalError() }
 
     func applyFonts() {
-        label.font = Style.font(.footnote, 13, .semibold, max: 16)
-        detail.font = Style.font(.caption2, 11, .bold, monospacedDigits: true, max: 13)
+        label.font = Style.font(.caption1, 12, .medium, max: 14)
+        detail.font = UIFont.monospacedDigitSystemFont(ofSize: 10, weight: .bold)
         setNeedsLayout()
     }
 
@@ -1697,14 +1595,18 @@ private final class HomeTile: UIControl {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        glass.frame = bounds
-        highlight.frame = bounds
-        iconWell.frame = CGRect(x: 12, y: 12, width: 30, height: 30)
-        wellGradient.frame = iconWell.bounds
+        let side = Self.circle
+        let circle = CGRect(x: (bounds.width - side) / 2, y: 0, width: side, height: side)
+        glass.frame = circle
+        highlight.frame = circle
+        iconWell.frame = circle
         icon.frame = iconWell.bounds
-        detail.frame = CGRect(x: iconWell.frame.maxX + 6, y: 12, width: max(0, bounds.width - iconWell.frame.maxX - 16), height: 30)
+        if let text = detail.text, !text.isEmpty {
+            let width = min(bounds.width, max(18, ceil((text as NSString).size(withAttributes: [.font: detail.font as Any]).width) + 10))
+            detail.frame = CGRect(x: min(bounds.width - width, circle.maxX - width + 8), y: -4, width: width, height: 18)
+        }
         let labelHeight = ceil(label.font.lineHeight)
-        label.frame = CGRect(x: 12, y: bounds.height - 10 - labelHeight, width: bounds.width - 22, height: labelHeight)
+        label.frame = CGRect(x: 0, y: side + 7, width: bounds.width, height: labelHeight)
     }
 
     @objc private func tapped() {
@@ -1716,8 +1618,9 @@ private final class HomeTile: UIControl {
                 return SpotifyNavigator.open(uri)
             }
             TikTokSound.findFromClipboard()
-        case .equalizer where SpeedPitch.installed:
-            // Eevee's own equalizer, when the engine is in; Spotify's page otherwise.
+        case .equalizer:
+            // Always Eevee's page (it says so itself if the engine isn't in): Spotify's own
+            // equalizer route answers with a "Couldn't Open Link" alert on 9.1.94.
             presentEqualizer()
         default:
             SpotifyNavigator.open(kind.uri)
@@ -1725,7 +1628,7 @@ private final class HomeTile: UIControl {
     }
 
     private func presentEqualizer() {
-        guard let presenter = topViewController(from: self) else { return SpotifyNavigator.open(kind.uri) }
+        guard let presenter = topViewController(from: self) else { return }
         presenter.present(EeveeSheet.make { EqualizerSettingsView() }, animated: true)
     }
 
