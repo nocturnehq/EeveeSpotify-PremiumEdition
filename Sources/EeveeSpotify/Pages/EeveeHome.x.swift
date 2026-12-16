@@ -1937,7 +1937,9 @@ private final class BentoHub: UIView {
             sleep.setSubtitle("\(minutes) min left")
         }
 
-        offline.setSubtitle(isOffline ? "You're offline: play these" : "Saved for offline")
+        let saved = ScreenFacts.downloadsSize.map { "\($0) saved" }
+        offline.setSubtitle(isOffline ? "Offline · " + (saved ?? "play these") : (saved ?? "Saved for offline"))
+        liked.setSubtitle(ScreenFacts.likedCount.map { $0 == 1 ? "1 song" : "\(NumberFormatter.localizedString(from: NSNumber(value: $0), number: .decimal)) songs" } ?? "Your saved songs")
         offline.layer.borderWidth = 0
 
         let recent = ListeningLog.recents
