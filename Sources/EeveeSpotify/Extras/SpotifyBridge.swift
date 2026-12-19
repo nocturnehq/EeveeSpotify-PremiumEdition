@@ -139,13 +139,45 @@ class SpotifyQuasarNavigationProviderHook: ClassHook<NSObject> {
     }
 }
 
+// Presses a tab bar button by its accessibility label (stock or renamed).
+private func tapTab(_ names: [String]) -> Bool {
+    let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
+    var queue: [UIView] = windows
+    while !queue.isEmpty {
+        let view = queue.removeFirst()
+        if let control = view as? UIControl, !control.isHidden, control.window != nil,
+           let label = control.accessibilityLabel, names.contains(where: { label.hasPrefix($0) }),
+           control.convert(control.bounds, to: nil).minY > (control.window?.bounds.height ?? 0) * 0.75 {
+            if !EeveeFireTap(control) { control.sendActions(for: .touchUpInside) }
+            PremiumDiag.note("navigation: pressed tab \(label)")
+            return true
+        }
+        queue += view.subviews
+    }
+    PremiumDiag.note("navigation: tab \(names.first ?? "?") not found")
+    return false
+}
+
 func activateSpotifyNavigator() {
     // Public spotify: links also work through iOS, which hands them back to Spotify.
     // Internal routes don't, so say so instead of failing silently.
     SpotifyNavigator.fallback = { uri in
         let cannot = { SponsorBlockToast.shared.show(message: "Spotify can't open that here", actions: [], duration: 2.2) }
-        // Spotify answers its own scheme from iOS with a "Couldn't Open Link" alert, so only web links go out.
-        guard !uri.hasPrefix("spotify:"), let url = URL(string: uri) else { return cannot() }
+        if uri.hasPrefix("spotify:") {
+            // Pages that are a tab: press that tab, which always works.
+            if uri == "spotify:search" || uri.hasPrefix("spotify:search:") { return tapTab(["Search", "Explore"]) ? () : cannot() }
+            if uri == "spotify:recently-played" { return tapTab(["Your Library", "Your Space"]) ? () : cannot() }
+            // Shareable kinds go through Spotify's own link handler, as if iOS had opened the link.
+            // Internal routes (queue, now playing) get a "Couldn't Open Link" alert there, so they stay out.
+            let kind = uri.split(separator: ":").dropFirst().first.map(String.init) ?? ""
+            let shareable = ["playlist", "album", "artist", "track", "show", "episode", "user", "collection"]
+            guard shareable.contains(kind), let url = URL(string: uri), let delegate = UIApplication.shared.delegate,
+                  delegate.responds(to: #selector(UIApplicationDelegate.application(_:open:options:))) else { return cannot() }
+            let handled = delegate.application?(UIApplication.shared, open: url, options: [:]) ?? false
+            PremiumDiag.note("navigation via app link handler \(handled ? "worked" : "refused"): \(kind)")
+            return handled ? () : cannot()
+        }
+        guard let url = URL(string: uri) else { return cannot() }
         UIApplication.shared.open(url, options: [:]) { opened in
             PremiumDiag.note("navigation through iOS \(opened ? "worked" : "failed"): \(uri)")
             if !opened { cannot() }

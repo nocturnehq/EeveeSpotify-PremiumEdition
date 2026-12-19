@@ -183,6 +183,13 @@ extension GlassPlaylist {
         label.attributedText = styled
     }
 
+    private static var extraNoted = Set<String>()
+    private static func notedExtra(_ control: UIView) {
+        let id = control.accessibilityIdentifier ?? control.accessibilityLabel ?? NSStringFromClass(type(of: control))
+        guard extraNoted.insert(id).inserted else { return }
+        PremiumDiag.note("playlist row: hid extra control \(id)")
+    }
+
     static func collect<T: UIView>(_ type: T.Type, in root: UIView) -> [T] {
         var found = [T]()
         var queue = [root]
@@ -204,6 +211,15 @@ extension GlassPlaylist {
 
         for control in [shuffle, add, share, follow].compactMap({ $0 }) {
             guard let holder = holder(of: control) else { continue }
+            PlayerDeclutter.vanish(holder)
+        }
+        // Any other button in Spotify's row (download, etc.) would show through behind the glass
+        // Play pill. Download stays reachable from the page's ⋯ menu.
+        let kept = [play, explore].compactMap { $0 }
+        for control in collect(UIControl.self, in: controls)
+        where !kept.contains(where: { control === $0 || control.isDescendant(of: $0) || $0.isDescendant(of: control) }) {
+            guard let holder = holder(of: control), !kept.contains(where: { $0.isDescendant(of: holder) }) else { continue }
+            if holder.alpha > 0 { notedExtra(control) }
             PlayerDeclutter.vanish(holder)
         }
 
