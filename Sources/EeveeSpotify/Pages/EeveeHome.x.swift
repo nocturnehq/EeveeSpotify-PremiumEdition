@@ -3164,6 +3164,8 @@ private enum PageStrip {
         var applying = false
         var scrolled = false
         var watch: NSKeyValueObservation?
+        var fights: [Date] = []
+        var gaveUp = false
         init(_ strip: StripView) { self.strip = strip }
     }
 
@@ -3228,7 +3230,7 @@ private enum PageStrip {
     }
 
     private static func apply(_ state: State, to list: UIScrollView, adjustOffset: Bool = true) {
-        guard !state.applying else { return }
+        guard !state.applying, !state.gaveUp else { return }
         state.applying = true
         defer { state.applying = false }
         let height = state.strip.preferredHeight(for: list.bounds.width)
@@ -3236,6 +3238,17 @@ private enum PageStrip {
         let base = state.expected == current ? current - state.applied : current
         let wanted = base + height
         if abs(current - wanted) > 0.5 {
+            // The page keeps resetting its inset: back off rather than loop against it.
+            let now = Date()
+            state.fights = state.fights.filter { now.timeIntervalSince($0) < 3 } + [now]
+            if state.fights.count > 12 {
+                state.gaveUp = true
+                state.watch = nil
+                state.strip.removeFromSuperview()
+                list.contentInset.top = base
+                PremiumDiag.note("strip: page keeps resetting its layout, strip removed")
+                return
+            }
             list.contentInset.top = wanted
             // Scroll to the strip once, on first install only: doing it again later fought the
             // user's scrolling and made the page jump back to the top.
