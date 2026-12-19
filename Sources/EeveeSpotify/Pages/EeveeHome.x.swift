@@ -743,6 +743,12 @@ private func makeGlass(radius: CGFloat) -> UIVisualEffectView {
     view.layer.borderWidth = 0.75
     view.layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
     view.layer.cornerRadius = radius
+    view.layer.cornerCurve = .continuous
+    // The tint lives in contentView, which glass doesn't round: unrounded, its square corners
+    // showed outside every card.
+    view.contentView.layer.cornerRadius = radius
+    view.contentView.layer.cornerCurve = .continuous
+    view.contentView.clipsToBounds = true
     if #available(iOS 26.0, *) {
         view.cornerConfiguration = .uniformCorners(radius: .fixed(radius))
     } else {
