@@ -3235,14 +3235,15 @@ private enum PageStrip {
         let current = list.contentInset.top
         let base = state.expected == current ? current - state.applied : current
         let wanted = base + height
-        if current != wanted {
-            let atTop = list.contentOffset.y <= -list.adjustedContentInset.top + 2
+        if abs(current - wanted) > 0.5 {
             list.contentInset.top = wanted
-            if adjustOffset, atTop || !state.scrolled {
+            // Scroll to the strip once, on first install only: doing it again later fought the
+            // user's scrolling and made the page jump back to the top.
+            if adjustOffset, !state.scrolled, !list.isTracking, !list.isDecelerating {
                 list.contentOffset.y = -list.adjustedContentInset.top
-                state.scrolled = true
             }
         }
+        if adjustOffset { state.scrolled = true }
         state.applied = height
         state.expected = wanted
         // Behind the page's own views, so a sticky header or nav bar scrolls over the strip.
