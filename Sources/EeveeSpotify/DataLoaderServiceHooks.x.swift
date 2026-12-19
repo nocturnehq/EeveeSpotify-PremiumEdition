@@ -39,6 +39,7 @@ class SPTDataLoaderServiceHook: ClassHook<NSObject>, SpotifySessionDelegate {
             return
         }
         PremiumDiag.seen(url)
+        PremiumDiag.outcome(url, task, error)
 
         if CasitaResponseProbe.shouldProbe(url) {
             CasitaResponseProbe.flush(task, url: url)

@@ -37,6 +37,23 @@ enum PremiumDiag {
         lock.unlock()
         if fresh { note("net \(key)") }
     }
+
+    private static var outcomes = 0
+
+    // Login troubleshooting: the HTTP status / error of sign-in requests. Never bodies,
+    // headers or query strings, so no email, password or token reaches the log.
+    static func outcome(_ url: URL, _ task: URLSessionTask, _ error: Error?) {
+        let path = url.path.lowercased()
+        guard ["signup", "login", "auth", "identity", "token", "challenge"].contains(where: path.contains) else { return }
+        lock.lock()
+        outcomes += 1
+        let n = outcomes
+        lock.unlock()
+        guard n <= 40 else { return }
+        let status = (task.response as? HTTPURLResponse)?.statusCode ?? 0
+        let failure = (error as NSError?).map { " error \($0.domain) \($0.code)" } ?? ""
+        note("auth \(url.host ?? "?")\(url.path): HTTP \(status)\(failure)")
+    }
 }
 
 private enum ObservedPlan {
