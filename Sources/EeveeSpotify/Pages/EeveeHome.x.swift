@@ -1897,9 +1897,11 @@ private final class VibeTuner: UIView {
     // Slider stops 0/1/2 are SoundMode slowed/normal/spedUp (same raw values).
 
     private let slider = UISlider()
-    private let labels = ["Chill", "Discovery", "Hype"].map { text -> UILabel in
+    private let labels = ["Chill", "Steady", "Hype"].map { text -> UILabel in
         let label = UILabel()
         label.text = text
+        label.adjustsFontSizeToFitWidth = true
+        label.minimumScaleFactor = 0.75
         return label
     }
     private let caption = UILabel()
@@ -2016,12 +2018,13 @@ private final class BentoHub: UIView {
         liked.accessory = glyphView("heart.fill", tint: UIColor(red: 0.7, green: 0.55, blue: 1, alpha: 1))
         liked.setSubtitle("Your saved songs")
         liked.onTap = { SpotifyNavigator.open("spotify:collection:tracks") }
-        shuffle.setTitle("Shuffle Mood", for: .normal)
-        shuffle.setTitleColor(Style.primary, for: .normal)
+        // Round icon button: a text pill ran into the card's title and glyph.
+        shuffle.setImage(UIImage(systemName: "shuffle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold)), for: .normal)
+        shuffle.tintColor = Style.primary
+        shuffle.accessibilityLabel = "Shuffle Mood"
         shuffle.backgroundColor = UIColor(white: 1, alpha: 0.14)
         shuffle.layer.borderWidth = 0.75
         shuffle.layer.borderColor = UIColor(white: 1, alpha: 0.18).cgColor
-        shuffle.contentEdgeInsets = UIEdgeInsets(top: 0, left: 12, bottom: 0, right: 12)
         shuffle.addTarget(self, action: #selector(shuffleTapped), for: .touchUpInside)
         liked.addSubview(shuffle)
 
@@ -2120,15 +2123,15 @@ private final class BentoHub: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         let w = bounds.width, gap = Self.gap
-        let left = floor((w - gap) * 0.42)
+        // Same column edges as the cards below, so every gap lines up.
+        let left = floor((w - gap) / 2)
         let right = w - left - gap
         let half = (Self.tallHeight - gap) / 2
         Style.place(tiktok, CGRect(x: 0, y: 0, width: left, height: Self.tallHeight))
         Style.place(speed, CGRect(x: left + gap, y: 0, width: right, height: half))
         Style.place(liked, CGRect(x: left + gap, y: half + gap, width: right, height: half))
-        let shuffleSize = shuffle.sizeThatFits(CGSize(width: 200, height: 30))
-        shuffle.frame = CGRect(x: right - 12 - shuffleSize.width, y: 12, width: shuffleSize.width, height: 30)
-        shuffle.layer.cornerRadius = 15
+        shuffle.frame = CGRect(x: right - 12 - 32, y: 12, width: 32, height: 32)
+        shuffle.layer.cornerRadius = 16
         let y = Self.tallHeight + gap
         let columns = Self.utilityColumns(w)
         let cell = (w - gap * CGFloat(columns - 1)) / CGFloat(columns)
@@ -3242,11 +3245,11 @@ private enum PageStrip {
         }
         state.applied = height
         state.expected = wanted
-        if state.strip.superview !== list {
-            state.strip.layer.zPosition = 5
-            list.addSubview(state.strip)
-        }
-        let frame = CGRect(x: 0, y: -height, width: list.bounds.width, height: height)
+        // Behind the page's own views, so a sticky header or nav bar scrolls over the strip.
+        if state.strip.superview !== list { list.insertSubview(state.strip, at: 0) }
+        // Top of the whole inset: pages with a header in the inset (playlists) keep it right
+        // below the strip instead of the strip covering it.
+        let frame = CGRect(x: 0, y: -wanted, width: list.bounds.width, height: height)
         if state.strip.frame != frame { state.strip.frame = frame }
     }
 }
