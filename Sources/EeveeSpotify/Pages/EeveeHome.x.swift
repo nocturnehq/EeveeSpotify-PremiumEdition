@@ -1718,11 +1718,22 @@ private final class BentoCard: UIControl {
         super.layoutSubviews()
         glass.frame = bounds
         let pad: CGFloat = 12
-        let subtitleHeight = subtitle.text == nil ? 0 : ceil(subtitle.sizeThatFits(CGSize(width: bounds.width - pad * 2, height: 40)).height)
+        // A round glyph that doesn't fit above the title (short cards) sits beside it instead of on it.
+        let glyphSide: CGFloat = 34
+        let textTop = bounds.height - pad - ceil(title.font.lineHeight) - (subtitle.text == nil ? 0 : ceil(subtitle.font.lineHeight) + 1)
+        let inline = accessory is GlyphHolder && textTop - pad - 6 < glyphSide
+        let textX = inline ? pad + glyphSide + 10 : pad
+        let textWidth = bounds.width - textX - pad
+        let subtitleHeight = subtitle.text == nil ? 0 : ceil(subtitle.sizeThatFits(CGSize(width: textWidth, height: 40)).height)
         let titleHeight = ceil(title.font.lineHeight)
-        subtitle.frame = CGRect(x: pad, y: bounds.height - pad - subtitleHeight, width: bounds.width - pad * 2, height: subtitleHeight)
-        title.frame = CGRect(x: pad, y: subtitle.frame.minY - titleHeight - (subtitleHeight > 0 ? 1 : 0), width: bounds.width - pad * 2, height: titleHeight)
-        accessory?.frame = CGRect(x: pad, y: pad, width: bounds.width - pad * 2, height: max(0, title.frame.minY - pad - 6))
+        subtitle.frame = CGRect(x: textX, y: bounds.height - pad - subtitleHeight, width: textWidth, height: subtitleHeight)
+        title.frame = CGRect(x: textX, y: subtitle.frame.minY - titleHeight - (subtitleHeight > 0 ? 1 : 0), width: textWidth, height: titleHeight)
+        if inline {
+            let textMid = (title.frame.minY + subtitle.frame.maxY) / 2
+            accessory?.frame = CGRect(x: pad, y: textMid - glyphSide / 2, width: glyphSide, height: glyphSide)
+        } else {
+            accessory?.frame = CGRect(x: pad, y: pad, width: bounds.width - pad * 2, height: max(0, title.frame.minY - pad - 6))
+        }
     }
 
     override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
@@ -1858,8 +1869,10 @@ private final class MosaicView: UIView {
 }
 
 // A glyph in a soft circle, top-left.
+private final class GlyphHolder: UIView {}
+
 private func glyphView(_ name: String, tint: UIColor) -> UIView {
-    let holder = UIView()
+    let holder = GlyphHolder()
     let circle = UIImageView(image: Style.symbol(name, 15, .semibold))
     circle.tintColor = tint
     circle.contentMode = .center
