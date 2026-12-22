@@ -66,6 +66,9 @@ jobs:
           swiftc Sources/EeveeSpotify/Extras/HomeMoment.swift \
             Tests/HomeMoment/main.swift -o "$RUNNER_TEMP/home-moment"
           "$RUNNER_TEMP/home-moment"
+          swiftc Sources/EeveeSpotify/Extras/PlayCounter.swift \
+            Tests/PlayCounter/main.swift -o "$RUNNER_TEMP/play-counter"
+          "$RUNNER_TEMP/play-counter"
           swiftc Sources/EeveeSpotify/Extras/ScreenFactsParse.swift \
             Tests/ScreenFacts/main.swift -o "$RUNNER_TEMP/screen-facts"
           "$RUNNER_TEMP/screen-facts"

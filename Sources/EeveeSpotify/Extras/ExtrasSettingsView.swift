@@ -90,7 +90,7 @@ struct ExtrasSettingsView: View {
                 .alert(isPresented: $confirmReset) {
                     Alert(
                         title: Text("Clear listening history?"),
-                        message: Text("Jump back in and Your listening start over. This can't be undone."),
+                        message: Text("Jump back in, Your listening and Most replayed start over. This can't be undone."),
                         primaryButton: .destructive(Text("Clear")) {
                             ListeningLog.reset()
                             didReset = true

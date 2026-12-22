@@ -1178,6 +1178,7 @@ private final class HeroCard: UIControl {
             content.addSubview($0)
         }
         content.addSubview(progress)
+        waveform.seeks = true
         content.addSubview(waveform)
         content.addSubview(output)
         content.addSubview(upNext)
@@ -2331,6 +2332,27 @@ private final class WaveformView: UIView {
     private var heights: [CGFloat] = []
     private var seedKey = ""
     private var fraction: CGFloat = 0
+    // Tap to jump there in the song. Off for waveforms that are only decoration.
+    var seeks = false {
+        didSet {
+            guard seeks, !oldValue else { return }
+            isUserInteractionEnabled = true
+            addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(seekTapped(_:))))
+        }
+    }
+
+    @objc private func seekTapped(_ tap: UITapGestureRecognizer) {
+        guard bounds.width > 0 else { return }
+        let target = tap.location(in: self).x / bounds.width
+        Haptics.tap()
+        SpotifyPlayback.seek(to: Double(target))
+        set(progress: target)
+    }
+
+    // The bars are thin; accept taps a little above and below them.
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        bounds.insetBy(dx: 0, dy: -8).contains(point)
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -3332,6 +3354,8 @@ final class SonicCrateController: UIViewController {
     private let elapsed = UILabel()
     private let remaining = UILabel()
     private let play = PlayButton()
+    private let replayedTitle = sectionLabel("Most replayed")
+    private let replayedRows = (0..<5).map { _ in CrateSongRow() }
     private let nextTitle = sectionLabel("Up next")
     private let nextRows = (0..<4).map { _ in CrateSongRow() }
     private var shownArt: URL?
@@ -3379,7 +3403,9 @@ final class SonicCrateController: UIViewController {
             stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 16),
             stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -16),
         ])
-        [header(), soundCard(), playerCard(), nextTitle].forEach(stack.addArrangedSubview)
+        [header(), soundCard(), playerCard(), replayedTitle].forEach(stack.addArrangedSubview)
+        replayedRows.forEach(stack.addArrangedSubview)
+        stack.addArrangedSubview(nextTitle)
         nextRows.forEach(stack.addArrangedSubview)
         refresh()
     }
@@ -3513,6 +3539,7 @@ final class SonicCrateController: UIViewController {
             time.setContentHuggingPriority(.required, for: .horizontal)
             time.setContentCompressionResistancePriority(.required, for: .horizontal)
         }
+        wave.seeks = true
         size(wave, nil, 34)
         size(play, 48, 48)
         play.addAction(UIAction { [weak self] _ in
@@ -3575,6 +3602,15 @@ final class SonicCrateController: UIViewController {
             }
         }
 
+        let replayed = ListeningLog.mostReplayed(onPageNamed: playlist.title, limit: replayedRows.count)
+        replayedTitle.isHidden = replayed.isEmpty
+        for (index, row) in replayedRows.enumerated() {
+            row.isHidden = index >= replayed.count
+            guard index < replayed.count else { continue }
+            let song = replayed[index]
+            row.show((song.title, song.artist, song.artwork.flatMap(SpotifyPlayback.imageURL)), note: "\(song.count) plays")
+        }
+
         let queue = info == nil ? [] : SpotifyPlayback.upNext(nextRows.count) ?? []
         nextTitle.isHidden = queue.isEmpty
         for (index, row) in nextRows.enumerated() {
@@ -3592,6 +3628,7 @@ private final class CrateSongRow: UIView {
     private let art = UIImageView()
     private let title = UILabel()
     private let artist = UILabel()
+    private let note = UILabel()
     private var shown: URL?
 
     override init(frame: CGRect) {
@@ -3605,16 +3642,21 @@ private final class CrateSongRow: UIView {
         title.textColor = Style.primary
         artist.font = Style.font(.footnote, 13, .regular, max: 16)
         artist.textColor = Style.secondary
-        [art, title, artist].forEach(addSubview)
+        note.font = Style.font(.caption1, 12, .semibold, monospacedDigits: true, max: 14)
+        note.textColor = Style.secondary
+        note.textAlignment = .right
+        [art, title, artist, note].forEach(addSubview)
         isAccessibilityElement = true
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
-    func show(_ track: (title: String, artist: String, artwork: URL?)) {
+    func show(_ track: (title: String, artist: String, artwork: URL?), note text: String? = nil) {
         title.text = track.title
         artist.text = track.artist
-        accessibilityLabel = "\(track.title), \(track.artist)"
+        note.text = text
+        setNeedsLayout()
+        accessibilityLabel = [track.title, track.artist, text].compactMap { $0 }.joined(separator: ", ")
         guard track.artwork != shown else { return }
         shown = track.artwork
         art.image = nil
@@ -3627,8 +3669,11 @@ private final class CrateSongRow: UIView {
     override func layoutSubviews() {
         super.layoutSubviews()
         art.frame = CGRect(x: 0, y: 0, width: 48, height: 48)
-        title.frame = CGRect(x: 60, y: 4, width: bounds.width - 60, height: 21)
-        artist.frame = CGRect(x: 60, y: 25, width: bounds.width - 60, height: 19)
+        let noteWidth = note.text == nil ? 0 : ceil(note.intrinsicContentSize.width) + 8
+        note.frame = CGRect(x: bounds.width - noteWidth, y: 0, width: noteWidth, height: 48)
+        let width = max(0, bounds.width - 60 - noteWidth)
+        title.frame = CGRect(x: 60, y: 4, width: width, height: 21)
+        artist.frame = CGRect(x: 60, y: 25, width: width, height: 19)
     }
 }
 

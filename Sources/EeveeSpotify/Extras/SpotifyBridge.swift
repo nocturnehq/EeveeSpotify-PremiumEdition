@@ -356,6 +356,19 @@ enum SpotifyPlayback {
         tapButton(["SPTNowPlayingPreviousTrackButton"])
     }
 
+    // Jumps to a point in the song. The player takes the same unit it reports its duration in.
+    static func seek(to fraction: Double) {
+        let selector = NSSelectorFromString("seekTo:")
+        guard let player, ObjCCall.number(player, "disallowSeeking") != 1,
+              let duration = ObjCCall.number(player, "duration"), duration > 0,
+              let method = class_getInstanceMethod(type(of: player), selector),
+              let kind = method_copyArgumentType(method, 2) else { return }
+        defer { free(kind) }
+        guard String(cString: kind) == "d" else { return }
+        typealias Seek = @convention(c) (NSObject, Selector, Double) -> Void
+        unsafeBitCast(player.method(for: selector), to: Seek.self)(player, selector, duration * min(max(fraction, 0), 1))
+    }
+
     private static func tapButton(_ ids: [String]) {
         let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
         for window in windows {

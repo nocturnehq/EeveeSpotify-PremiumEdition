@@ -36,12 +36,18 @@ extension Notification.Name {
 enum ListeningLog {
     private static let recentsKey = "eeveeRecentContexts"
     private static let daysKey = "eeveeListeningDays"
+    private static let playsKey = "eeveeSongPlays"
     private static let interval: TimeInterval = 5
     private static let keepRecents = 24
     private static let keepDays = 35
 
     private(set) static var recents: [RecentContext] = load(recentsKey) ?? []
     private static var days: [String: ListeningDay] = load(daysKey) ?? [:]
+    private static var counter: PlayCounter = {
+        var counter = PlayCounter()
+        counter.plays = load(playsKey) ?? [:]
+        return counter
+    }()
     private static var timer: Timer?
     private static var lastTick: Date?
     private static var unsaved: TimeInterval = 0
@@ -88,6 +94,10 @@ enum ListeningLog {
         // A long gap means the app was suspended; only count the polling interval.
         let elapsed = min(now.timeIntervalSince(last), interval * 2)
         guard elapsed > 0 else { return }
+        if let context = info.contextURI, worthKeeping(context), let track = info.trackURI, let position = SpotifyPlayback.timing?.position {
+            let song = SongPlays(uri: track, title: info.title, artist: info.artist, artwork: info.artworkURL?.absoluteString, count: 0, last: now)
+            if counter.listen(context: context, song: song, position: position, elapsed: elapsed) { save(counter.plays, playsKey) }
+        }
         let key = dayFormatter.string(from: now)
         var day = days[key] ?? ListeningDay()
         day.seconds += elapsed
@@ -167,6 +177,12 @@ enum ListeningLog {
         }.resume()
     }
 
+    // Songs played more than once from the page with this name (pages don't expose their own address).
+    static func mostReplayed(onPageNamed title: String, limit: Int) -> [SongPlays] {
+        guard let uri = recents.first(where: { $0.title == title })?.uri else { return [] }
+        return counter.top(uri, limit: limit).filter { $0.count > 1 }
+    }
+
     // MARK: Editing
 
     static func remove(_ uri: String) {
@@ -180,6 +196,8 @@ enum ListeningLog {
         days = [:]
         lastContext = nil
         unsaved = 0
+        counter = PlayCounter()
+        UserDefaults.standard.removeObject(forKey: playsKey)
         UserDefaults.standard.removeObject(forKey: recentsKey)
         UserDefaults.standard.removeObject(forKey: daysKey)
         NotificationCenter.default.post(name: .eeveeListeningChanged, object: nil)
