@@ -3633,7 +3633,10 @@ private final class CrateSongRow: UIView {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        heightAnchor.constraint(equalToConstant: 48).isActive = true
+        // Just under required: a stack view collapses hidden rows to zero height.
+        let height = heightAnchor.constraint(equalToConstant: 48)
+        height.priority = UILayoutPriority(999)
+        height.isActive = true
         art.contentMode = .scaleAspectFill
         art.clipsToBounds = true
         art.layer.cornerRadius = 8
@@ -4075,6 +4078,14 @@ private final class EraHorizonStrip: StripView, UITextFieldDelegate {
 
     @objc private func genreTapped(_ sender: UIControl) { openSearch(SearchHorizonQueries.genres[sender.tag].query, era: era) }
     @objc private func soundTapped(_ sender: UIButton) { openSearch(SearchHorizonQueries.sounds[sender.tag], era: era) }
+
+    // The lyric card sits where the keyboard opens, so bring it up under the search bar.
+    func textFieldDidBeginEditing(_ textField: UITextField) {
+        guard let list = superview as? UIScrollView else { return }
+        list.keyboardDismissMode = .onDrag
+        let bar = list.adjustedContentInset.top - bounds.height
+        list.setContentOffset(CGPoint(x: 0, y: frame.minY + lyricTitle.frame.minY - max(0, bar) - 12), animated: true)
+    }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
         let text = textField.text ?? ""

@@ -70,7 +70,10 @@ enum ListeningLog {
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in saveDays() }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in saveDays() }
-        if UserDefaults.extrasOptionsCached.recordListening { recents.prefix(10).forEach { fetchDetails($0) } }
+        fetchMissingDetails()
+        center.addObserver(forName: .eeveeConnectivityChanged, object: nil, queue: .main) { _ in
+            if !Connectivity.isOffline { fetchMissingDetails() }
+        }
         PremiumDiag.note("listening log on: \(recents.count) recents, \(days.count) days")
     }
 
@@ -154,6 +157,11 @@ enum ListeningLog {
         fetchDetails(entry)
     }
 
+    private static func fetchMissingDetails() {
+        guard UserDefaults.extrasOptionsCached.recordListening else { return }
+        recents.prefix(10).forEach { fetchDetails($0) }
+    }
+
     private struct LinkPreview: Decodable {
         let title: String?
         let thumbnail_url: String?
@@ -165,7 +173,12 @@ enum ListeningLog {
         guard entry.official != true, let link = SpotifyNavigator.webLink(entry.uri), asked.insert(entry.uri).inserted,
               let url = URL(string: "https://open.spotify.com/oembed?url=" + link.absoluteString) else { return }
         URLSession.shared.dataTask(with: url) { data, _, _ in
-            guard let data, let preview = try? JSONDecoder().decode(LinkPreview.self, from: data) else { return }
+            // No connection: ask again the next time it plays or the phone is back online.
+            guard let data else { 
+                DispatchQueue.main.async { _ = asked.remove(entry.uri) }
+                return
+            }
+            guard let preview = try? JSONDecoder().decode(LinkPreview.self, from: data) else { return }
             DispatchQueue.main.async {
                 guard let index = recents.firstIndex(where: { $0.uri == entry.uri }) else { return }
                 if let title = preview.title, !title.trimmingCharacters(in: .whitespaces).isEmpty { recents[index].title = title }
