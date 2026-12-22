@@ -192,6 +192,11 @@ private func locateLinkDispatcher() -> NSObject? {
 func activateSpotifyNavigator() {
     SpotifyNavigator.locate = locateLinkDispatcher
     SpotifyNavigator.openPlayer = tapNowPlayingBar
+    // Spotify's own "main UI loaded" signal never arrives on 9.1.94, which left the launch actions
+    // (resume, open downloads) waiting forever. Shortly after the app is active is close enough.
+    NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { _ in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { SpotifyNavigator.mainUIDidLoad() }
+    }
     // Public spotify: links also work through iOS, which hands them back to Spotify.
     // Internal routes don't, so say so instead of failing silently.
     SpotifyNavigator.fallback = { uri in

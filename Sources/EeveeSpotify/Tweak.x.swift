@@ -80,6 +80,17 @@ func eeveeEnvFlag(_ name: String) -> Bool {
     return s == "1" || s == "true" || s == "yes" || s == "y"
 }
 
+// Whether the Home Screen widget shares a folder with Spotify on this install.
+private func noteWidgetContainer() {
+    let files = FileManager.default
+    guard let url = files.containerURL(forSecurityApplicationGroupIdentifier: "group.com.spotify.client.widget") else {
+        return PremiumDiag.note("widget: no container")
+    }
+    let shared = url.path.contains("/AppGroup/")
+    let names = ((try? files.contentsOfDirectory(atPath: url.path)) ?? []).filter { $0.hasPrefix("eevee-seen-") }
+    PremiumDiag.note("widget: container \(shared ? "shared" : "private, app groups missing from this signature"), extensions seen: \(names.isEmpty ? "none" : names.joined(separator: ", "))")
+}
+
 struct EeveeSpotify: Tweak {
     static let version = "7.0.0"
     static let buildNumber = "1"
@@ -135,6 +146,7 @@ struct EeveeSpotify: Tweak {
         let premiumStatus = PremiumGate.statusAtLaunch
         PremiumDiag.note("launch: Spotify \(EeveeSpotify.spotifyVersion), premium status at launch = \(premiumStatus)")
         _ = tweakInitTime
+        noteWidgetContainer()
         writeDebugLog("[INIT] Premium status at launch: \(premiumStatus)")
 
         guard premiumStatus == .premium else {

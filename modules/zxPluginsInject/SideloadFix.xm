@@ -51,8 +51,9 @@ static BOOL createDirectoryIfNotExists(NSString *path) {
 	return error == nil;
 }
 
-static NSURL *getAppGroupPathIfExists(void) {
-	static NSURL *cached = nil;
+// Every app group this process is really entitled to, with its container URL.
+static NSDictionary<NSString *, NSURL *> *entitledGroups(void) {
+	static NSDictionary *cached = nil;
 	static dispatch_once_t once;
 	dispatch_once(&once, ^{
 		LSBundleProxy *proxy = [objc_getClass("LSBundleProxy") bundleProxyForCurrentProcess];
@@ -62,15 +63,33 @@ static NSURL *getAppGroupPathIfExists(void) {
 		if (![entitlements isKindOfClass:[NSDictionary class]]) return;
 
 		NSArray *appGroups = entitlements[@"com.apple.security.application-groups"];
-		if (![appGroups isKindOfClass:[NSArray class]] || appGroups.count == 0) return;
+		if (![appGroups isKindOfClass:[NSArray class]]) return;
 
 		NSDictionary *paths = proxy.groupContainerURLs;
 		if (![paths isKindOfClass:[NSDictionary class]]) return;
 
-		NSURL *url = paths[[appGroups firstObject]];
-		if ([url isKindOfClass:[NSURL class]]) cached = url;
+		NSMutableDictionary *found = [NSMutableDictionary new];
+		for (NSString *group in appGroups) {
+			NSURL *url = paths[group];
+			if ([url isKindOfClass:[NSURL class]]) found[group] = url;
+		}
+		cached = [found copy];
 	});
 	return cached;
+}
+
+// The entitled group closest to the one asked for (resigning adds a team suffix, so names rarely
+// match exactly). Taking "the first" one gave Spotify its notification group and the widget its
+// widget group, so the widget never saw what Spotify wrote.
+static NSURL *appGroupURLForIdentifier(NSString *identifier) {
+	NSDictionary<NSString *, NSURL *> *groups = entitledGroups();
+	NSString *best = nil;
+	NSUInteger bestLength = 0;
+	for (NSString *group in [groups.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+		NSUInteger length = [group commonPrefixWithString:identifier ?: @"" options:0].length;
+		if (!best || length > bestLength) { best = group; bestLength = length; }
+	}
+	return best ? groups[best] : nil;
 }
 
 static BOOL sciIsAppExtensionProcess(void) {
@@ -86,7 +105,7 @@ static BOOL sciIsAppExtensionProcess(void) {
 static const void *kSCIFanoutTagKey = &kSCIFanoutTagKey;
 
 static NSURL *sciSharedContainerURLForSuite(NSString *suiteName) {
-	NSURL *appGroup = getAppGroupPathIfExists();
+	NSURL *appGroup = appGroupURLForIdentifier(suiteName);
 	if (!appGroup || !suiteName.length) return nil;
 	NSURL *container = [appGroup URLByAppendingPathComponent:suiteName isDirectory:YES];
 	NSURL *prefs = [[container URLByAppendingPathComponent:@"Library"] URLByAppendingPathComponent:@"Preferences"];
@@ -119,7 +138,7 @@ static NSString *sciSuiteNameForDefaults(NSUserDefaults *defaults) {
 
 static BOOL sciShouldFanout(NSUserDefaults *defaults) {
 	if (sciIsAppExtensionProcess()) return NO;        // appex reads only
-	if (!getAppGroupPathIfExists()) return NO;        // no shared container to fan out to
+	if (!entitledGroups().count) return NO;           // no shared container to fan out to
 	if (objc_getAssociatedObject(defaults, kSCIFanoutTagKey)) return NO;  // avoid recursion
 	NSString *suite = sciSuiteNameForDefaults(defaults);
 	return [suite hasPrefix:@"group"];
@@ -206,7 +225,7 @@ static void rebindSecFuncs(void) {
 
 %hook NSFileManager
 - (NSURL *)containerURLForSecurityApplicationGroupIdentifier:(NSString *)groupIdentifier {
-	if (NSURL *appGroupURL = getAppGroupPathIfExists()) {
+	if (NSURL *appGroupURL = appGroupURLForIdentifier(groupIdentifier)) {
 		NSURL *url = [appGroupURL URLByAppendingPathComponent:groupIdentifier];
 		createDirectoryIfNotExists(url.path);
 		return url;
@@ -228,7 +247,7 @@ static void rebindSecFuncs(void) {
 - (id)_initWithSuiteName:(NSString *)suiteName container:(NSURL *)container {
 	if (!sciIsAppExtensionProcess()) return %orig(suiteName, container);
 
-	NSURL *appGroupURL = getAppGroupPathIfExists();
+	NSURL *appGroupURL = appGroupURLForIdentifier(suiteName);
 	if (!appGroupURL || ![suiteName hasPrefix:@"group"]) return %orig(suiteName, container);
 
 	NSURL *redirect = [appGroupURL URLByAppendingPathComponent:suiteName isDirectory:YES];
@@ -283,4 +302,11 @@ static void setRequiredIDs(void) {
 __attribute__((constructor)) static void init(void) {
 	setRequiredIDs();
 	rebindSecFuncs();
+
+	// Lets the main app's log tell whether each extension runs and shares its container.
+	if (sciIsAppExtensionProcess()) {
+		NSURL *shared = [[NSFileManager defaultManager] containerURLForSecurityApplicationGroupIdentifier:@"group.com.spotify.client.widget"];
+		NSString *name = [@"eevee-seen-" stringByAppendingString:NSBundle.mainBundle.executablePath.lastPathComponent ?: @"extension"];
+		[[NSData data] writeToURL:[shared URLByAppendingPathComponent:name] atomically:YES];
+	}
 }

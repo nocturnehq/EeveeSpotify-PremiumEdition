@@ -1285,7 +1285,8 @@ private final class HeroCard: UIControl {
 
     func update(_ info: NowPlayingInfo?, pinned: Bool, timing: (position: Double, duration: Double)?) {
         updateProgress(info, timing)
-        if info == current, pinned == shownPinned, shownEmpty == (info == nil) { return }
+        // Without a cover yet, keep checking: the lock screen's one can arrive a moment later.
+        if info == current, pinned == shownPinned, shownEmpty == (info == nil), info == nil || shownArtwork != nil { return }
         let wasEmpty = shownEmpty
         let wasPinned = shownPinned
         current = info
@@ -1341,10 +1342,16 @@ private final class HeroCard: UIControl {
             guard key != shownArtwork else { return }
             shownArtwork = key
             show(image, key: nil)
+        } else if shownArtwork != nil {
+            // No cover for this track: don't keep showing the previous one.
+            shownArtwork = nil
+            artwork.image = nil
+            backdrop.image = nil
         }
     }
 
     private func updateProgress(_ info: NowPlayingInfo?, _ timing: (position: Double, duration: Double)?) {
+        upNext.update(info == nil ? nil : SpotifyPlayback.upNext())
         guard let info, let timing, timing.duration > 0 else {
             progress.set(0, glide: false)
             if elapsed.text != nil { elapsed.text = nil; remaining.text = nil }
@@ -1353,7 +1360,6 @@ private final class HeroCard: UIControl {
         progress.set(CGFloat(timing.position / timing.duration), glide: !info.isPaused)
         waveform.set(progress: CGFloat(timing.position / timing.duration))
         output.refresh()
-        upNext.update(SpotifyPlayback.upNext())
         elapsed.text = Style.time(timing.position)
         remaining.text = "-" + Style.time(timing.duration - timing.position)
         elapsed.accessibilityLabel = "\(Style.time(timing.position)) of \(Style.time(timing.duration))"
@@ -2126,17 +2132,23 @@ private final class BentoHub: UIView {
     @objc private func shuffleTapped() {
         Haptics.tap()
         SpotifyNavigator.open("spotify:collection:tracks")
-        Self.pressShuffleAndPlay(attempt: 0)
+        pressShuffleAndPlay(attempt: 0)
     }
 
-    private static func pressShuffleAndPlay(attempt: Int) {
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) {
+    private func pressShuffleAndPlay(attempt: Int) {
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak self] in
+            guard let self else { return }
+            let retry: () -> Void = { if attempt < 8 { self.pressShuffleAndPlay(attempt: attempt + 1) } }
+            // Home still on screen: Liked Songs hasn't opened yet, and these buttons are Home's own.
+            guard self.window == nil else { return retry() }
             let windows = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.flatMap(\.windows)
             var shuffleButton: UIControl?
             var playButton: UIControl?
             func visit(_ view: UIView) {
-                guard !view.isHidden, view.alpha > 0.01, view.window != nil else { return }
-                if let control = view as? UIControl, control.isEnabled {
+                guard !view.isHidden, view.alpha > 0.01, let window = view.window else { return }
+                // The bottom of the screen is the mini player and tab bar, not the page.
+                if let control = view as? UIControl, control.isEnabled,
+                   control.convert(control.bounds, to: nil).midY < window.bounds.height * 0.8 {
                     let label = (control.accessibilityLabel ?? "").lowercased()
                     if shuffleButton == nil, label.hasPrefix("shuffle") { shuffleButton = control }
                     if playButton == nil, label == "play" || label.hasPrefix("play ") { playButton = control }
@@ -2144,14 +2156,11 @@ private final class BentoHub: UIView {
                 view.subviews.forEach(visit)
             }
             windows.forEach(visit)
-            guard let playButton else {
-                if attempt < 8 { pressShuffleAndPlay(attempt: attempt + 1) }
-                return
-            }
+            guard let playButton else { return retry() }
             if let shuffleButton, !shuffleButton.isSelected, !shuffleButton.accessibilityTraits.contains(.selected) {
-                shuffleButton.sendActions(for: .touchUpInside)
+                _ = EeveeFireTap(shuffleButton)
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { playButton.sendActions(for: .touchUpInside) }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { _ = EeveeFireTap(playButton) }
         }
     }
 
@@ -2197,8 +2206,9 @@ private final class BentoHub: UIView {
         Style.place(tiktok, CGRect(x: 0, y: 0, width: left, height: Self.tallHeight))
         Style.place(speed, CGRect(x: left + gap, y: 0, width: right, height: half))
         Style.place(liked, CGRect(x: left + gap, y: half + gap, width: right, height: half))
-        shuffle.frame = CGRect(x: right - 12 - 32, y: 12, width: 32, height: 32)
-        shuffle.layer.cornerRadius = 16
+        // Clears the title below it, which reaches almost to the card's right edge.
+        shuffle.frame = CGRect(x: right - 8 - 28, y: 7, width: 28, height: 28)
+        shuffle.layer.cornerRadius = 14
         let y = Self.tallHeight + gap
         let columns = Self.utilityColumns(w)
         let cell = (w - gap * CGFloat(columns - 1)) / CGFloat(columns)

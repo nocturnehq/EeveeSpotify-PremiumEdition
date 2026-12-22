@@ -130,6 +130,8 @@ final class PlaylistActionRow: UIView {
         overrideUserInterfaceStyle = .dark
         [shuffleButton, soundButton, playButton, addButton, shareButton, followButton].forEach(addSubview)
         shuffleButton.addSubview(shuffleDot)
+        shuffleButton.accessibilityLabel = "Shuffle"
+        shareButton.accessibilityLabel = "Share"
         shuffleButton.addAction(UIAction { [weak self] _ in self?.forward(self?.shuffle, "shuffle") }, for: .primaryActionTriggered)
         playButton.addAction(UIAction { [weak self] _ in self?.forward(self?.play, "play") }, for: .primaryActionTriggered)
         addButton.addAction(UIAction { [weak self] _ in self?.forward(self?.add, "add") }, for: .primaryActionTriggered)
@@ -219,6 +221,7 @@ final class PlaylistActionRow: UIView {
         var addConfig = addButton.configuration
         addConfig?.image = liked ? Self.checkImage : Self.plusImage
         addConfig?.baseForegroundColor = liked ? Theme.accent : .white
+        addButton.accessibilityLabel = add?.accessibilityLabel ?? "Add"
         if addButton.configuration != addConfig { addButton.configuration = addConfig }
 
         // Spotify marks shuffle with a small dot under its icon and swaps the icon for smart shuffle.
@@ -230,6 +233,7 @@ final class PlaylistActionRow: UIView {
             shuffleConfig?.image = icon.withRenderingMode(.alwaysTemplate)
         }
         shuffleDot.isHidden = !shuffled
+        shuffleButton.accessibilityTraits = shuffled ? [.button, .selected] : .button
         shuffleDot.backgroundColor = Theme.accent
         if shuffleButton.configuration != shuffleConfig { shuffleButton.configuration = shuffleConfig }
     }
