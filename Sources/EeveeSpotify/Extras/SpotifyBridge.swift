@@ -310,13 +310,16 @@ enum SpotifyPlayback {
 
     // The next couple of queued tracks, when Spotify exposes them (nil otherwise, so the strip hides).
     static func upNext(_ limit: Int = 2) -> [(title: String, artist: String, artwork: URL?)]? {
-        let list = (ObjCCall.object(state, "nextTracks") ?? ObjCCall.object(player, "nextTracks")) as? [NSObject]
+        // 9.1.x calls it "future" on the player state.
+        let list = ["future", "nextTracks"].lazy.compactMap { ObjCCall.object(state, $0) as? [NSObject] }.first
+            ?? ObjCCall.object(player, "nextTracks") as? [NSObject]
         guard let list, !list.isEmpty else { return nil }
-        let tracks: [(title: String, artist: String, artwork: URL?)] = list.prefix(limit).compactMap { track in
-            guard let title = ObjCCall.string(track, "trackTitle"), !title.isEmpty else { return nil }
+        let tracks: [(title: String, artist: String, artwork: URL?)] = Array(list.lazy.compactMap { track -> (title: String, artist: String, artwork: URL?)? in
+            guard ObjCCall.number(track, "spt_trackIsDelimiter") != 1,
+                  let title = ObjCCall.string(track, "trackTitle"), !title.isEmpty else { return nil }
             let art = ["spt_coverArtURL", "imageURL"].lazy.compactMap { ObjCCall.string(track, $0).flatMap(imageURL) }.first
             return (title, ObjCCall.string(track, "artistName") ?? "", art)
-        }
+        }.prefix(limit))
         return tracks.isEmpty ? nil : tracks
     }
     static var state: NSObject? { ObjCCall.object(player, "playerState") }
@@ -394,7 +397,8 @@ enum SpotifyPlayback {
         }
         let context = ObjCCall.string(state, "contextURI")
         let metadata = ObjCCall.object(state, "contextMetadata") as? [String: Any]
-        let contextTitle = (metadata?["context_description"] as? String) ?? (metadata?["context_title"] as? String)
+        let contextTitle = ["context_description", "context_title"].lazy.compactMap { metadata?[$0] as? String }
+            .first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
         let spoken = ObjCCall.number(track, "isPodcast") == 1 || ObjCCall.number(track, "isAudiobook") == 1
         let meta = ObjCCall.object(track, "metadata") as? [String: Any]
         func metaURI(_ key: String) -> String? {

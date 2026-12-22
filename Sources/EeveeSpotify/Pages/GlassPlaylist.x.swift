@@ -12,6 +12,7 @@ enum GlassPlaylist {
     private static var headerKey: UInt8 = 0
     private static var listKey: UInt8 = 0
     private static var heroKey: UInt8 = 0
+    private static let layoutClass: AnyClass? = NSClassFromString(PlaylistHeaderLayoutHook.targetName)
     private static let listClass: AnyClass? = NSClassFromString(PlaylistListHook.targetName)
     private static var storedOptions = UserDefaults.playlistOptions
     private static let observer = NotificationCenter.default.addObserver(
@@ -81,6 +82,11 @@ enum GlassPlaylist {
                 find.alpha = alpha
                 find.isUserInteractionEnabled = !options.hideFind
             }
+        }
+
+        // Spotify fills the owner and saves rows in after its own layout pass, which left them off centre until a scroll.
+        if let layoutClass, let content = header.eeveeFirst(UIView.self, where: { $0.isKind(of: layoutClass) }) {
+            centerTitleBlock(in: content)
         }
 
         let sort = PageLookup.find("Components.Header.UI.Toolbar.ButtonContainer", in: header)
@@ -216,8 +222,11 @@ extension GlassPlaylist {
         // Any other button in Spotify's row (download, etc.) would show through behind the glass
         // Play pill. Download stays reachable from the page's ⋯ menu.
         let kept = [play, explore].compactMap { $0 }
-        for control in collect(UIControl.self, in: controls)
-        where !kept.contains(where: { control === $0 || control.isDescendant(of: $0) || $0.isDescendant(of: control) }) {
+        // Only that row: the owner and collaborators buttons above it must stay.
+        let line = shuffle.convert(shuffle.bounds, to: controls)
+        for control in collect(UIControl.self, in: wideAncestor(of: shuffle, below: host) ?? shuffle)
+        where abs(control.convert(control.bounds, to: controls).midY - line.midY) < 20
+            && !kept.contains(where: { control === $0 || control.isDescendant(of: $0) || $0.isDescendant(of: control) }) {
             guard let holder = holder(of: control), !kept.contains(where: { $0.isDescendant(of: holder) }) else { continue }
             if holder.alpha > 0 { notedExtra(control) }
             PlayerDeclutter.vanish(holder)
@@ -309,8 +318,10 @@ class GlassPlaylistHook: ClassHook<UIViewController> {
     func viewDidAppear(_ animated: Bool) {
         orig.viewDidAppear(animated)
         guard #available(iOS 26.0, *) else { return }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.6) { [weak target] in
-            if let root = target?.viewIfLoaded, root.window != nil { GlassPlaylist.style(root) }
+        for delay in [0.6, 1.5, 3] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak target] in
+                if let root = target?.viewIfLoaded, root.window != nil { GlassPlaylist.style(root) }
+            }
         }
     }
 }

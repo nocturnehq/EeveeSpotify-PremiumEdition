@@ -2,7 +2,8 @@ import UIKit
 
 // An on-device listening log: which playlists/albums/artists were played (for "Jump back in")
 // and how long music played each day (for "Your listening"). It only polls Spotify's local
-// player every few seconds; nothing is sent anywhere and it can be wiped from Settings.
+// player every few seconds and can be wiped from Settings. The one request it makes asks Spotify's
+// public link preview for the name and cover of a playlist, album or artist in the list.
 
 struct RecentContext: Codable, Equatable {
     var uri: String
@@ -10,6 +11,8 @@ struct RecentContext: Codable, Equatable {
     var kind: String
     var artwork: String?
     var lastPlayed: Date
+    // Title and artwork are the playlist's own, not the first song's.
+    var official: Bool?
 }
 
 struct ListeningDay: Codable, Equatable {
@@ -61,6 +64,7 @@ enum ListeningLog {
         let center = NotificationCenter.default
         center.addObserver(forName: UIApplication.willResignActiveNotification, object: nil, queue: .main) { _ in saveDays() }
         center.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in saveDays() }
+        if UserDefaults.extrasOptionsCached.recordListening { recents.prefix(10).forEach { fetchDetails($0) } }
         PremiumDiag.note("listening log on: \(recents.count) recents, \(days.count) days")
     }
 
@@ -129,7 +133,7 @@ enum ListeningLog {
         }
         var entry = recents.first { $0.uri == uri } ?? RecentContext(uri: uri, title: title, kind: kind, artwork: nil, lastPlayed: date)
         entry.lastPlayed = date
-        if entry.title.isEmpty || entry.title == info.title { entry.title = title }
+        if entry.title.trimmingCharacters(in: .whitespaces).isEmpty || entry.title == info.title { entry.title = title }
         // The first cover seen stays, so the card doesn't change on every track.
         if entry.artwork == nil { entry.artwork = info.artworkURL?.absoluteString }
         recents.removeAll { $0.uri == uri }
@@ -137,6 +141,30 @@ enum ListeningLog {
         if recents.count > keepRecents { recents.removeLast(recents.count - keepRecents) }
         save(recents, recentsKey)
         NotificationCenter.default.post(name: .eeveeListeningChanged, object: nil)
+        fetchDetails(entry)
+    }
+
+    private struct LinkPreview: Decodable {
+        let title: String?
+        let thumbnail_url: String?
+    }
+    private static var asked = Set<String>()
+
+    // Private playlists have no preview; those keep the first song's cover.
+    private static func fetchDetails(_ entry: RecentContext) {
+        guard entry.official != true, let link = SpotifyNavigator.webLink(entry.uri), asked.insert(entry.uri).inserted,
+              let url = URL(string: "https://open.spotify.com/oembed?url=" + link.absoluteString) else { return }
+        URLSession.shared.dataTask(with: url) { data, _, _ in
+            guard let data, let preview = try? JSONDecoder().decode(LinkPreview.self, from: data) else { return }
+            DispatchQueue.main.async {
+                guard let index = recents.firstIndex(where: { $0.uri == entry.uri }) else { return }
+                if let title = preview.title, !title.trimmingCharacters(in: .whitespaces).isEmpty { recents[index].title = title }
+                if let cover = preview.thumbnail_url { recents[index].artwork = cover }
+                recents[index].official = true
+                save(recents, recentsKey)
+                NotificationCenter.default.post(name: .eeveeListeningChanged, object: nil)
+            }
+        }.resume()
     }
 
     // MARK: Editing

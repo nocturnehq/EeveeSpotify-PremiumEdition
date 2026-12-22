@@ -333,7 +333,7 @@ final class EeveeHomeHeader: UIView {
 
     private static let shortDate: DateFormatter = {
         let formatter = DateFormatter()
-        formatter.setLocalizedDateFormatFromTemplate("EEEMMMd")
+        formatter.setLocalizedDateFormatFromTemplate("EEE")
         return formatter
     }()
 
@@ -1678,11 +1678,17 @@ private final class GreetingPill: UIView {
         setNeedsLayout()
     }
 
+    private var greeting = ""
+    private var detail = ""
+    private var shownText: NSAttributedString?
+
     func set(greeting: String, date: String, offline: Bool, moment: HomeMoment) {
-        let text = NSMutableAttributedString(string: greeting, attributes: [.foregroundColor: Style.primary])
-        text.append(NSAttributedString(string: " · " + (offline ? "Offline" : date), attributes: [.foregroundColor: Style.secondary]))
-        if label.attributedText?.string != text.string { label.attributedText = text }
-        accessibilityLabel = text.string
+        if self.greeting != greeting || detail != (offline ? "Offline" : date) {
+            self.greeting = greeting
+            detail = offline ? "Offline" : date
+            setNeedsLayout()
+        }
+        accessibilityLabel = "\(greeting) · \(detail)"
         let name = offline ? "wifi.slash" : moment.symbol
         symbol.image = Style.symbol(name, 13, .semibold)?.withRenderingMode(.alwaysOriginal)
             .withTintColor(offline ? Style.secondary : UIColor(red: 1, green: 0.8, blue: 0.4, alpha: 1))
@@ -1697,7 +1703,17 @@ private final class GreetingPill: UIView {
         settings.frame = settingsGlass.frame
         bell.frame = bellGlass.frame
         search.frame = searchGlass.frame
-        let pillWidth = min(bounds.width - side * 3 - 32, ceil(label.intrinsicContentSize.width) + 52)
+        let room = bounds.width - side * 3 - 32
+        let text = NSMutableAttributedString(string: greeting, attributes: [.foregroundColor: Style.primary, .font: label.font as Any])
+        let full = NSMutableAttributedString(attributedString: text)
+        full.append(NSAttributedString(string: " · " + detail, attributes: [.foregroundColor: Style.secondary, .font: label.font as Any]))
+        // The date is left out rather than cut to "Su…" when it doesn't fit.
+        let shown = ceil(full.size().width) + 53 <= room ? full : text
+        if shownText != shown {
+            shownText = shown
+            label.attributedText = shown
+        }
+        let pillWidth = min(room, ceil(shown.size().width) + 53)
         glass.frame = CGRect(x: 0, y: 0, width: max(120, pillWidth), height: side)
         symbol.frame = CGRect(x: 14, y: 0, width: 18, height: side)
         label.frame = CGRect(x: 38, y: 0, width: glass.frame.width - 52, height: side)
@@ -2029,13 +2045,13 @@ private final class VibeTuner: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        slider.frame = CGRect(x: 0, y: 0, width: bounds.width, height: 28)
+        slider.frame = CGRect(x: 0, y: -4, width: bounds.width, height: 28)
         let third = bounds.width / 3
         for (index, label) in labels.enumerated() {
-            label.frame = CGRect(x: CGFloat(index) * third, y: 28, width: third, height: 14)
+            label.frame = CGRect(x: CGFloat(index) * third, y: 22, width: third, height: 14)
         }
-        caption.frame = CGRect(x: 0, y: 44, width: bounds.width, height: 14)
-        caption.isHidden = bounds.height < 58
+        caption.frame = CGRect(x: 0, y: 38, width: bounds.width, height: 14)
+        caption.isHidden = bounds.height < 52
     }
 }
 
@@ -2173,7 +2189,7 @@ private final class BentoHub: UIView {
         switch SleepFade.state {
         case .off:
             ring.set(fraction: 0, text: nil)
-            sleep.setSubtitle("15m · 30m · End of track")
+            sleep.setSubtitle("15m · 30m · End")
         case .endOfTrack:
             ring.set(fraction: 1, text: "End")
             sleep.setSubtitle("After this track")
@@ -2190,7 +2206,9 @@ private final class BentoHub: UIView {
         offline.layer.borderWidth = 0
 
         let recent = ListeningLog.recents
-        mosaic.set(recent.prefix(4).compactMap { $0.artwork.flatMap(SpotifyPlayback.imageURL) })
+        var covers: [URL] = []
+        for url in recent.compactMap({ $0.artwork.flatMap(SpotifyPlayback.imageURL) }) where !covers.contains(url) { covers.append(url) }
+        mosaic.set(Array(covers.prefix(4)))
         recents.setSubtitle(recent.first.map { "Last played " + HomeMoment.ago($0.lastPlayed).lowercased() } ?? "Nothing yet")
 
         tuner.refresh()
@@ -2412,7 +2430,11 @@ private final class UpNextStrip: UIControl {
         arrow.frame = CGRect(x: bounds.width - pad - 12, y: (bounds.height - 16) / 2, width: 12, height: 16)
         let start = caption.frame.maxX + 12
         empty.frame = CGRect(x: start, y: 0, width: arrow.frame.minX - start - 8, height: bounds.height)
-        let slot = (arrow.frame.minX - 8 - start) / 2
+        // On phones two songs leave room for about eight letters each, so only the next one shows.
+        let room = arrow.frame.minX - 8 - start
+        let both = shownURLs.count > 1 && room / 2 >= 150
+        [items[1].art, items[1].title, items[1].artist].forEach { $0.isHidden = !both }
+        let slot = both ? room / 2 : room
         for (index, item) in items.enumerated() {
             let x = start + CGFloat(index) * slot
             item.art.frame = CGRect(x: x, y: (bounds.height - 34) / 2, width: 34, height: 34)
@@ -2894,7 +2916,7 @@ private final class RecentCard: UIControl {
         placeholder.image = Style.symbol(Self.symbol(for: entry.kind), 30, .semibold)
         cover.addSubview(placeholder)
 
-        title.text = entry.title
+        title.text = entry.title.trimmingCharacters(in: .whitespaces).isEmpty ? entry.kind : entry.title
         title.textColor = Style.primary
         kind.text = "\(entry.kind) · \(HomeMoment.ago(entry.lastPlayed))"
         kind.textColor = Style.tertiary
@@ -3020,7 +3042,7 @@ private final class StatsCard: UIView {
         addSubview(week)
         let specs: [(String, String, UIColor)] = [
             ("clock.fill", "TODAY", Style.green),
-            ("calendar", "THIS WEEK", UIColor(red: 0.35, green: 0.62, blue: 1, alpha: 1)),
+            ("calendar", "7 DAYS", UIColor(red: 0.35, green: 0.62, blue: 1, alpha: 1)),
             ("star.fill", "TOP ARTIST", UIColor(red: 1, green: 0.72, blue: 0.25, alpha: 1)),
         ]
         for (column, spec) in zip(columns, specs) {
@@ -3236,6 +3258,9 @@ private enum PageStrip {
         var watch: NSKeyValueObservation?
         var fights: [Date] = []
         var gaveUp = false
+        // Keeps the strip from showing through Spotify's search bar and the status bar.
+        let blur = TopBlur()
+        var offsetWatch: NSKeyValueObservation?
         init(_ strip: StripView) { self.strip = strip }
     }
 
@@ -3291,6 +3316,10 @@ private enum PageStrip {
                 guard let state else { return }
                 apply(state, to: list, adjustOffset: false)
             }
+            state.offsetWatch = list.observe(\.contentOffset) { [weak state] list, _ in
+                guard let state else { return }
+                placeBlur(state, in: list)
+            }
             state.strip.onHeightChange = { [weak state, weak list] in
                 guard let state, let list else { return }
                 apply(state, to: list)
@@ -3314,6 +3343,8 @@ private enum PageStrip {
             if state.fights.count > 12 {
                 state.gaveUp = true
                 state.watch = nil
+                state.offsetWatch = nil
+                state.blur.removeFromSuperview()
                 state.strip.removeFromSuperview()
                 list.contentInset.top = base
                 PremiumDiag.note("strip: page keeps resetting its layout, strip removed")
@@ -3335,6 +3366,15 @@ private enum PageStrip {
         // below the strip instead of the strip covering it.
         let frame = CGRect(x: 0, y: -wanted, width: list.bounds.width, height: height)
         if state.strip.frame != frame { state.strip.frame = frame }
+        if state.blur.superview !== list { list.insertSubview(state.blur, aboveSubview: state.strip) }
+        placeBlur(state, in: list)
+    }
+
+    private static func placeBlur(_ state: State, in list: UIScrollView) {
+        let top = list.adjustedContentInset.top
+        let frame = CGRect(x: 0, y: list.contentOffset.y, width: list.bounds.width, height: max(0, top - state.applied) + 12)
+        if state.blur.frame != frame { state.blur.frame = frame }
+        state.blur.show(list.contentOffset.y + top > 8)
     }
 }
 
@@ -3429,10 +3469,14 @@ private final class EraHorizonStrip: StripView, UITextFieldDelegate {
         lyricField.font = Style.font(.body, 16, .regular, max: 20)
         lyricField.returnKeyType = .search
         lyricField.clearButtonMode = .whileEditing
-        lyricField.leftView = UIImageView(image: Style.symbol("text.quote", 15, .semibold))
-        lyricField.leftView?.tintColor = Style.tertiary
-        lyricField.leftView?.contentMode = .center
-        lyricField.leftView?.frame = CGRect(x: 0, y: 0, width: 38, height: 44)
+        // In a plain container: a text field shrinks a bare image view to the icon, against the edge.
+        let quote = UIImageView(image: Style.symbol("text.quote", 15, .semibold))
+        quote.tintColor = Style.tertiary
+        quote.contentMode = .center
+        quote.frame = CGRect(x: 0, y: 0, width: 38, height: 44)
+        let quoteBox = UIView(frame: quote.frame)
+        quoteBox.addSubview(quote)
+        lyricField.leftView = quoteBox
         lyricField.leftViewMode = .always
         lyricField.delegate = self
         refreshEra()
