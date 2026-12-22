@@ -49,6 +49,8 @@ enum EeveeHome {
         var scrolledToTop = false
         var applying = false
         var insetWatch: NSKeyValueObservation?
+        let topBlur = TopBlur()
+        var offsetWatch: NSKeyValueObservation?
     }
 
     static func install(in page: UIViewController) {
@@ -81,6 +83,11 @@ enum EeveeHome {
             state.insetWatch = list.observe(\.contentInset, options: [.new]) { [weak state] list, _ in
                 guard let state else { return }
                 apply(state, to: list, adjustOffset: false)
+            }
+            root.insertSubview(state.topBlur, aboveSubview: list)
+            state.offsetWatch = list.observe(\.contentOffset) { [weak state] list, _ in
+                guard let state else { return }
+                state.topBlur.show(list.contentOffset.y + list.adjustedContentInset.top > 8)
             }
             state.header.onHeightChange = { [weak state, weak list] in
                 guard let state, let list else { return }
@@ -119,11 +126,44 @@ enum EeveeHome {
         }
         let frame = CGRect(x: 0, y: -height, width: list.bounds.width, height: height)
         if header.frame != frame { header.frame = frame }
+        // Down to the bottom of Spotify's filter chips, plus room to fade out.
+        let blurFrame = CGRect(x: 0, y: 0, width: list.bounds.width, height: max(0, list.adjustedContentInset.top - height) + 20)
+        if state.topBlur.frame != blurFrame { state.topBlur.frame = blurFrame }
 
         if !logged {
             logged = true
             PremiumDiag.note("eevee home header \(Int(frame.width))x\(Int(height)) in \(NSStringFromClass(type(of: list))), base inset \(base)")
         }
+    }
+}
+
+// Behind Spotify's pinned filter chips once Home is scrolled, so cards don't show through them.
+private final class TopBlur: UIVisualEffectView {
+    private let fade = GradientView()
+    private var shown = false
+
+    init() {
+        super.init(effect: nil)
+        isUserInteractionEnabled = false
+        fade.gradient.colors = [UIColor.black.cgColor, UIColor.black.cgColor, UIColor.clear.cgColor]
+        fade.gradient.locations = [0, 0.8, 1]
+        mask = fade
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    // The effect itself is animated: blur views don't render properly at partial alpha.
+    func show(_ on: Bool) {
+        guard on != shown else { return }
+        shown = on
+        UIView.animate(withDuration: 0.2, delay: 0, options: [.beginFromCurrentState, .allowUserInteraction]) {
+            self.effect = on ? UIBlurEffect(style: .systemThinMaterialDark) : nil
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        fade.frame = bounds
     }
 }
 
@@ -1052,7 +1092,14 @@ private final class HeroCard: UIControl {
     // Cover on the left; title, artist, a waveform scrubber and transport on the right; up next below.
     static let radius: CGFloat = 24
     private static let pad: CGFloat = 14
-    private static let artSide: CGFloat = 118
+    private static let transportHeight: CGFloat = 40
+    private static let waveHeight: CGFloat = 18
+    private static var titleFont: UIFont { Style.font(.headline, 16, .semibold, max: 19) }
+    private static var subtitleFont: UIFont { Style.font(.footnote, 13, .regular, max: 16) }
+    // Tall enough for a two-line title, the artist, the waveform row and the transport at any text size.
+    private static var artSide: CGFloat {
+        max(118, ceil(titleFont.lineHeight) * 2 + 2 + ceil(subtitleFont.lineHeight) + 5 + waveHeight + 6 + transportHeight)
+    }
     static let upNextHeight: CGFloat = 54
 
     static func preferredHeight(for width: CGFloat) -> CGFloat {
@@ -1121,6 +1168,7 @@ private final class HeroCard: UIControl {
         elapsed.textColor = Style.tertiary
         remaining.textColor = Style.tertiary
         remaining.textAlignment = .right
+        [elapsed, remaining].forEach { $0.adjustsFontSizeToFitWidth = true }
         [overline, title, subtitle, context, elapsed, remaining].forEach {
             $0.isUserInteractionEnabled = false
             content.addSubview($0)
@@ -1168,9 +1216,9 @@ private final class HeroCard: UIControl {
 
     func applyFonts() {
         overline.font = Style.font(.caption2, 11, .bold, max: 14)
-        title.font = Style.font(.headline, 16, .semibold, max: 19)
+        title.font = Self.titleFont
         title.numberOfLines = 2
-        subtitle.font = Style.font(.footnote, 13, .regular, max: 16)
+        subtitle.font = Self.subtitleFont
         context.font = Style.font(.footnote, 12, .medium, max: 15)
         elapsed.font = Style.font(.caption2, 11, .semibold, monospacedDigits: true, max: 13)
         remaining.font = elapsed.font
@@ -1213,19 +1261,19 @@ private final class HeroCard: UIControl {
         subtitle.frame = CGRect(x: x, y: title.frame.maxY + 2, width: w, height: subtitleHeight)
 
         // Bottom of the right column: transport row, with the waveform and times just above it.
-        let rowHeight: CGFloat = 40
+        let rowHeight = Self.transportHeight
         let rowY = artworkFrame.frame.maxY - rowHeight
         let play: CGFloat = 40
         previousButton.frame = CGRect(x: x - 6, y: rowY, width: 36, height: rowHeight)
         Style.place(playButton, CGRect(x: previousButton.frame.maxX + 2, y: rowY, width: play, height: play))
         nextButton.frame = CGRect(x: playButton.frame.maxX + 2, y: rowY, width: 36, height: rowHeight)
-        let outputX = nextButton.frame.maxX + 6
-        output.frame = CGRect(x: outputX, y: rowY + 6, width: max(0, bounds.width - pad - outputX), height: 28)
-        let timeHeight = ceil(elapsed.font.lineHeight)
-        let waveY = rowY - 6 - timeHeight - 22
-        waveform.frame = CGRect(x: x, y: waveY, width: w, height: 22)
-        elapsed.frame = CGRect(x: x, y: waveform.frame.maxY + 2, width: w / 2, height: timeHeight)
-        remaining.frame = CGRect(x: x + w / 2, y: waveform.frame.maxY + 2, width: w / 2, height: timeHeight)
+        output.frame = CGRect(x: bounds.width - pad - 36, y: rowY + 2, width: 36, height: 36)
+        // Elapsed, waveform and remaining share one line, clear of the artist above.
+        let timeWidth = ceil(("-00:00" as NSString).size(withAttributes: [.font: elapsed.font as Any]).width)
+        let waveY = rowY - 6 - Self.waveHeight
+        elapsed.frame = CGRect(x: x, y: waveY, width: timeWidth, height: Self.waveHeight)
+        remaining.frame = CGRect(x: x + w - timeWidth, y: waveY, width: timeWidth, height: Self.waveHeight)
+        waveform.frame = CGRect(x: x + timeWidth + 6, y: waveY, width: max(0, w - (timeWidth + 6) * 2), height: Self.waveHeight)
 
         upNext.frame = CGRect(x: 0, y: bounds.height - Self.upNextHeight, width: bounds.width, height: Self.upNextHeight)
 
@@ -2239,10 +2287,10 @@ private final class WaveformView: UIView {
 }
 
 // The system output picker (AirPlay / Bluetooth) as a pill showing where audio is going.
+// Round AirPlay button; the device name goes to VoiceOver (the mini player already shows it).
 private final class OutputPill: UIView {
     private let glass = UIView()
     private let picker = AVRoutePickerView()
-    private let label = UILabel()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2255,10 +2303,6 @@ private final class OutputPill: UIView {
         picker.activeTintColor = Style.green
         picker.prioritizesVideoDevices = false
         addSubview(picker)
-        label.font = Style.font(.caption1, 12, .medium, max: 14)
-        label.textColor = Style.primary
-        label.isUserInteractionEnabled = false
-        addSubview(label)
         refresh()
     }
 
@@ -2268,17 +2312,14 @@ private final class OutputPill: UIView {
         let name = AVAudioSession.sharedInstance().currentRoute.outputs.first.map { output -> String in
             output.portType == .builtInSpeaker || output.portType == .builtInReceiver ? "iPhone" : output.portName
         } ?? "iPhone"
-        if label.text != name { label.text = name; accessibilityLabel = "Output: \(name)"; setNeedsLayout() }
+        picker.accessibilityLabel = "Output: \(name)"
     }
 
     override func layoutSubviews() {
         super.layoutSubviews()
         glass.frame = bounds
         glass.layer.cornerRadius = bounds.height / 2
-        // The picker's own button covers the whole pill, so a tap anywhere opens the system sheet.
         picker.frame = bounds
-        label.frame = CGRect(x: 28, y: 0, width: max(0, bounds.width - 34), height: bounds.height)
-        label.isHidden = bounds.width < 60
     }
 }
 
@@ -3156,7 +3197,7 @@ enum SoundMode: Int, CaseIterable {
     }
 }
 
-// MARK: - Page strips (Search: Era & Genre Horizon; playlists: Sonic Crate)
+// MARK: - Page strips (Search: Era & Genre Horizon)
 
 struct EeveeStripsGroup: HookGroup {}
 
@@ -3504,157 +3545,6 @@ private final class EraHorizonStrip: StripView, UITextFieldDelegate {
     }
 }
 
-// MARK: Sonic Crate
-
-private final class SonicCrateStrip: StripView {
-    private let glass = makeGlass(radius: 22)
-    private let caption = UILabel()
-    private var pills: [UIButton] = []
-    private let selection = UIView()
-    private let art = UIImageView()
-    private let title = UILabel()
-    private let artist = UILabel()
-    private let waveform = WaveformView()
-    private let play = UIButton(type: .system)
-    private var ticker: Timer?
-    private var hasTrack = false
-    private var artURL: URL?
-
-    private static let modes: [SoundMode] = [.normal, .slowed, .spedUp, .bass]
-
-    override init(frame: CGRect) {
-        super.init(frame: frame)
-        addSubview(glass)
-        caption.text = "SOUND"
-        caption.font = Style.font(.caption2, 11, .bold, max: 13)
-        caption.textColor = Style.tertiary
-        addSubview(caption)
-        selection.backgroundColor = UIColor(white: 1, alpha: 0.9)
-        addSubview(selection)
-        pills = Self.modes.enumerated().map { index, mode in
-            let button = UIButton(type: .system)
-            button.tag = index
-            button.setTitle(mode.title, for: .normal)
-            button.titleLabel?.font = Style.font(.footnote, 13, .semibold, max: 15)
-            button.titleLabel?.adjustsFontSizeToFitWidth = true
-            button.addTarget(self, action: #selector(modeTapped(_:)), for: .touchUpInside)
-            addSubview(button)
-            return button
-        }
-        art.contentMode = .scaleAspectFill
-        art.clipsToBounds = true
-        art.layer.cornerRadius = 8
-        art.backgroundColor = UIColor(white: 1, alpha: 0.08)
-        title.font = Style.font(.subheadline, 15, .semibold, max: 18)
-        title.textColor = Style.primary
-        artist.font = Style.font(.caption1, 12, .regular, max: 14)
-        artist.textColor = Style.secondary
-        play.tintColor = Style.primary
-        play.addTarget(self, action: #selector(playTapped), for: .touchUpInside)
-        [art, title, artist, waveform, play].forEach(addSubview)
-        refresh()
-    }
-
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func didMoveToWindow() {
-        super.didMoveToWindow()
-        ticker?.invalidate()
-        ticker = nil
-        guard window != nil else { return }
-        refresh()
-        let tick = Timer(timeInterval: 1, repeats: true) { [weak self] timer in
-            guard let self else { timer.invalidate(); return }
-            self.refresh()
-        }
-        tick.tolerance = 0.3
-        RunLoop.main.add(tick, forMode: .common)
-        ticker = tick
-    }
-
-    private func refresh() {
-        let mode = SoundMode.current
-        for (index, button) in pills.enumerated() {
-            let on = Self.modes[index] == mode
-            button.setTitleColor(on ? .black : Style.secondary, for: .normal)
-            button.accessibilityTraits = on ? [.button, .selected] : .button
-        }
-        setNeedsLayout()
-
-        let info = SpotifyPlayback.info
-        let nowHasTrack = info != nil
-        if nowHasTrack != hasTrack {
-            hasTrack = nowHasTrack
-            onHeightChange?()
-        }
-        [art, title, artist, waveform, play].forEach { $0.isHidden = !nowHasTrack }
-        guard let info else { return }
-        title.text = info.title
-        artist.text = info.artist
-        waveform.seed(info.trackURI ?? info.title)
-        if let timing = SpotifyPlayback.timing, timing.duration > 0 {
-            waveform.set(progress: CGFloat(timing.position / timing.duration))
-        }
-        play.setImage(Style.symbol(info.isPaused ? "play.fill" : "pause.fill", 18, .bold), for: .normal)
-        play.accessibilityLabel = info.isPaused ? "Play" : "Pause"
-        let url = SpotifyPlayback.lockScreenArtwork == nil ? info.artworkURL : nil
-        if let image = SpotifyPlayback.lockScreenArtwork {
-            if art.image !== image { art.image = image }
-        } else if url != artURL {
-            artURL = url
-            art.image = nil
-            if let url {
-                ArtworkCache.load(url) { [weak self] image in
-                    guard let self, self.artURL == url else { return }
-                    self.art.image = image
-                }
-            }
-        }
-    }
-
-    @objc private func modeTapped(_ sender: UIButton) {
-        Haptics.tap()
-        SoundMode.apply(Self.modes[sender.tag])
-        Style.spring { self.refresh(); self.layoutIfNeeded() }
-    }
-
-    @objc private func playTapped() {
-        Haptics.tap()
-        SpotifyPlayback.togglePause()
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in self?.refresh() }
-    }
-
-    override func preferredHeight(for width: CGFloat) -> CGFloat {
-        8 + 12 + 14 + 8 + 34 + (hasTrack ? 12 + 44 : 0) + 12 + 12
-    }
-
-    override func layoutSubviews() {
-        super.layoutSubviews()
-        let m = Style.margin
-        glass.frame = CGRect(x: m, y: 8, width: bounds.width - m * 2, height: bounds.height - 20)
-        let pad: CGFloat = 12
-        let x = glass.frame.minX + pad, w = glass.frame.width - pad * 2
-        caption.frame = CGRect(x: x, y: glass.frame.minY + 12, width: w, height: 14)
-        let pillY = caption.frame.maxY + 8
-        let pillW = w / CGFloat(pills.count)
-        for (index, pill) in pills.enumerated() {
-            pill.frame = CGRect(x: x + CGFloat(index) * pillW, y: pillY, width: pillW, height: 34)
-        }
-        if let index = Self.modes.firstIndex(of: SoundMode.current) {
-            selection.frame = pills[index].frame.insetBy(dx: 2, dy: 1)
-            selection.layer.cornerRadius = selection.frame.height / 2
-        }
-        let rowY = pillY + 34 + 12
-        art.frame = CGRect(x: x, y: rowY, width: 44, height: 44)
-        play.frame = CGRect(x: x + w - 40, y: rowY + 2, width: 40, height: 40)
-        let textX = art.frame.maxX + 10
-        let textW = play.frame.minX - 8 - textX
-        title.frame = CGRect(x: textX, y: rowY, width: textW, height: 18)
-        artist.frame = CGRect(x: textX, y: rowY + 18, width: textW / 2, height: 15)
-        waveform.frame = CGRect(x: textX + textW / 2 + 4, y: rowY + 18, width: textW / 2 - 4, height: 18)
-    }
-}
-
 // MARK: Hooks
 
 class SearchHorizonHook: ClassHook<UIViewController> {
@@ -3668,22 +3558,10 @@ class SearchHorizonHook: ClassHook<UIViewController> {
     }
 }
 
-class PlaylistCrateHook: ClassHook<UIViewController> {
-    typealias Group = EeveeStripsGroup
-    static let targetName = "_TtC35ListUXPlatform_FreeTierPlaylistImpl17FTPViewController"
-
-    func viewDidLayoutSubviews() {
-        orig.viewDidLayoutSubviews()
-        guard PageStripSettings.playlistCrate else { return }
-        PageStrip.install(in: target) { SonicCrateStrip() }
-    }
-}
-
 func activateEeveeStrips() {
-    guard PageStripSettings.searchHorizon || PageStripSettings.playlistCrate else { return }
-    let missing = [SearchHorizonHook.targetName, PlaylistCrateHook.targetName].filter { NSClassFromString($0) == nil }
-    guard missing.isEmpty else {
-        PremiumDiag.note("eevee strips skipped, missing " + missing.joined(separator: ", "))
+    guard PageStripSettings.searchHorizon else { return }
+    guard NSClassFromString(SearchHorizonHook.targetName) != nil else {
+        PremiumDiag.note("eevee strips skipped, missing " + SearchHorizonHook.targetName)
         return
     }
     EeveeStripsGroup().activate()

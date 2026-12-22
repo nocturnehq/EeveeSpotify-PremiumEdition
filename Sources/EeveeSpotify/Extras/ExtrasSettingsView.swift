@@ -123,11 +123,11 @@ struct ExtrasSettingsView: View {
 
             Section(
                 header: Text("Search & playlists"),
-                footer: Text("Era & genre explorer above Search, and a sound deck (Normal, Slowed, Sped up, Bass boost) above playlists. Restart Spotify after changing this.")
+                footer: Text("Era & genre explorer above Search, and a sound button (Normal, Slowed, Sped up, Bass boost) in the glass playlist buttons. Restart Spotify after changing this.")
             ) {
                 SettingsToggle(title: "Era & genre explorer on Search", icon: "clock.arrow.circlepath", color: .orange,
                                isOn: Binding(get: { searchHorizon }, set: { searchHorizon = $0; PageStripSettings.searchHorizon = $0 }))
-                SettingsToggle(title: "Sound deck on playlists", icon: "slider.horizontal.3", color: .pink,
+                SettingsToggle(title: "Sound button on playlists", icon: "slider.horizontal.3", color: .pink,
                                isOn: Binding(get: { playlistCrate }, set: { playlistCrate = $0; PageStripSettings.playlistCrate = $0 }))
             }
 

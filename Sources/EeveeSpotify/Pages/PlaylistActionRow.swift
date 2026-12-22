@@ -63,6 +63,23 @@ final class PlaylistActionRow: UIView {
         return dot
     }()
     private let addButton = PlaylistActionRow.circle("plus")
+    // Normal / Slowed / Sped up / Bass boost, rebuilt each time it opens so the check is current.
+    private lazy var soundButton: UIButton = {
+        let button = PlaylistActionRow.circle("slider.horizontal.3")
+        button.accessibilityLabel = "Sound"
+        button.showsMenuAsPrimaryAction = true
+        button.menu = UIMenu(title: "Sound", children: [UIDeferredMenuElement.uncached { [weak self] done in
+            done([SoundMode.normal, .slowed, .spedUp, .bass].map { mode in
+                UIAction(title: mode.title, state: mode == SoundMode.current ? .on : .off) { _ in
+                    SoundMode.apply(mode)
+                    self?.sync()
+                }
+            })
+        }])
+        return button
+    }()
+    private let showsSound = PageStripSettings.playlistCrate
+    private var compactPlay = false
     private let followButton: UIButton = {
         var config = UIButton.Configuration.glass()
         config.cornerStyle = .capsule
@@ -111,7 +128,7 @@ final class PlaylistActionRow: UIView {
     override init(frame: CGRect) {
         super.init(frame: frame)
         overrideUserInterfaceStyle = .dark
-        [shuffleButton, playButton, addButton, shareButton, followButton].forEach(addSubview)
+        [shuffleButton, soundButton, playButton, addButton, shareButton, followButton].forEach(addSubview)
         shuffleButton.addSubview(shuffleDot)
         shuffleButton.addAction(UIAction { [weak self] _ in self?.forward(self?.shuffle, "shuffle") }, for: .primaryActionTriggered)
         playButton.addAction(UIAction { [weak self] _ in self?.forward(self?.play, "play") }, for: .primaryActionTriggered)
@@ -129,21 +146,36 @@ final class PlaylistActionRow: UIView {
 
     override func layoutSubviews() {
         super.layoutSubviews()
-        let side: CGFloat = 48, gap: CGFloat = 12
+        let side: CGFloat = 48, gap: CGFloat = 10, margin: CGFloat = 16
         let y = (bounds.height - side) / 2
-        var playWidth: CGFloat = 140
+        var left = margin
         if let explore, explore.window != nil, explore.bounds.width > 0 {
-            let clear = explore.convert(explore.bounds, to: self).maxX + 8
-            playWidth = max(96, min(playWidth, 2 * (bounds.midX - clear - side - gap)))
+            left = explore.convert(explore.bounds, to: self).maxX + 8
         }
-        playButton.frame = CGRect(x: bounds.midX - playWidth / 2, y: y, width: playWidth, height: side)
-        shuffleButton.frame = CGRect(x: playButton.frame.minX - gap - side, y: y, width: side, height: side)
+        let trailing = [addButton, shareButton, followButton].filter { !$0.isHidden }.map { button in
+            (button, button === followButton ? max(side, button.intrinsicContentSize.width) : side)
+        }
+        let playMax = bounds.width - margin - trailing.reduce(0) { $0 + $1.1 + gap }
+        var playMin = left + side + gap
+        // Sound gives way first when a wide Follow button leaves no room for Play.
+        let sound = showsSound && playMax - playMin - side - gap >= 56
+        soundButton.isHidden = !sound
+        shuffleButton.frame = CGRect(x: left, y: y, width: side, height: side)
         shuffleDot.center = CGPoint(x: side / 2, y: side - 7)
+        if sound {
+            soundButton.frame = CGRect(x: playMin, y: y, width: side, height: side)
+            playMin += side + gap
+        }
+        let playWidth = min(220, max(side, playMax - playMin))
+        playButton.frame = CGRect(x: playMin, y: y, width: playWidth, height: side)
         var x = playButton.frame.maxX + gap
-        for button in [addButton, shareButton, followButton] where !button.isHidden {
-            let width = button === followButton ? max(side, button.intrinsicContentSize.width) : side
+        for (button, width) in trailing {
             button.frame = CGRect(x: x, y: y, width: width, height: side)
             x += width + gap
+        }
+        if compactPlay != (playWidth < 110) {
+            compactPlay.toggle()
+            sync()
         }
     }
 
@@ -175,8 +207,13 @@ final class PlaylistActionRow: UIView {
         let playing = (play?.accessibilityLabel ?? play?.eeveeFirst(UIControl.self)?.accessibilityLabel)?.lowercased().contains("pause") == true
         var config = playButton.configuration
         config?.image = playing ? Self.pauseImage : Self.playImage
-        config?.title = playing ? Self.pauseTitle : Self.playTitle
+        config?.title = compactPlay ? nil : playing ? Self.pauseTitle : Self.playTitle
+        playButton.accessibilityLabel = playing ? Self.pauseTitle : Self.playTitle
         if playButton.configuration != config { playButton.configuration = config }
+
+        var soundConfig = soundButton.configuration
+        soundConfig?.baseForegroundColor = SoundMode.current == .normal ? .white : Theme.accent
+        if soundButton.configuration != soundConfig { soundButton.configuration = soundConfig }
 
         let liked = add?.accessibilityLabel?.lowercased().contains("remove") == true
         var addConfig = addButton.configuration
