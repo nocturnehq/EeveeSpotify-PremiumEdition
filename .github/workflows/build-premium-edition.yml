@@ -69,6 +69,9 @@ jobs:
           swiftc Sources/EeveeSpotify/Extras/PlayCounter.swift \
             Tests/PlayCounter/main.swift -o "$RUNNER_TEMP/play-counter"
           "$RUNNER_TEMP/play-counter"
+          swiftc Sources/EeveeSpotify/Extras/PlaybackMemory.swift \
+            Tests/PlaybackMemory/main.swift -o "$RUNNER_TEMP/playback-memory"
+          "$RUNNER_TEMP/playback-memory"
           swiftc Sources/EeveeSpotify/Extras/ScreenFactsParse.swift \
             Tests/ScreenFacts/main.swift -o "$RUNNER_TEMP/screen-facts"
           "$RUNNER_TEMP/screen-facts"

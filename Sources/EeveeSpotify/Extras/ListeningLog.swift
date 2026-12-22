@@ -174,7 +174,7 @@ enum ListeningLog {
               let url = URL(string: "https://open.spotify.com/oembed?url=" + link.absoluteString) else { return }
         URLSession.shared.dataTask(with: url) { data, _, _ in
             // No connection: ask again the next time it plays or the phone is back online.
-            guard let data else { 
+            guard let data else {
                 DispatchQueue.main.async { _ = asked.remove(entry.uri) }
                 return
             }
@@ -190,9 +190,15 @@ enum ListeningLog {
         }.resume()
     }
 
-    // Songs played more than once from the page with this name (pages don't expose their own address).
+    // Pages don't expose their own address, so match the name: what's playing first, then what was played.
+    static func uri(ofPageNamed title: String) -> String? {
+        if let info = SpotifyPlayback.info, info.contextTitle == title, let uri = info.contextURI, worthKeeping(uri) { return uri }
+        return recents.first { $0.title == title }?.uri
+    }
+
+    // Songs played more than once from the page with this name.
     static func mostReplayed(onPageNamed title: String, limit: Int) -> [SongPlays] {
-        guard let uri = recents.first(where: { $0.title == title })?.uri else { return [] }
+        guard let uri = Self.uri(ofPageNamed: title) else { return [] }
         return counter.top(uri, limit: limit).filter { $0.count > 1 }
     }
 

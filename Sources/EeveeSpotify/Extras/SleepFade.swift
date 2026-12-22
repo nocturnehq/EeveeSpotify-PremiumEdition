@@ -25,35 +25,37 @@ enum SleepFade {
     // Eevee's own timer, set from the Sleep tile. Spotify's timer has no public setter,
     // so this one pauses playback itself; Spotify's own timer still works alongside it.
     private(set) static var ownDeadline: Date?
-    private(set) static var ownEndOfTrack = false
+    private static var ownSongs: SongCountdown?
+    static var isSet: Bool { ownDeadline != nil || ownSongs != nil }
 
     static var state: SleepTimerState {
         if let ownDeadline { return .at(ownDeadline) }
-        return ownEndOfTrack ? .endOfTrack : SpotifyPlayback.sleepTimer
+        guard let left = ownSongs?.left else { return SpotifyPlayback.sleepTimer }
+        return left > 1 ? .songs(left) : .endOfTrack
     }
 
     static func setTimer(minutes: Int) {
         ownDeadline = Date().addingTimeInterval(TimeInterval(minutes * 60))
-        ownEndOfTrack = false
+        ownSongs = nil
         PremiumDiag.note("eevee sleep timer set: \(minutes) min")
     }
 
-    static func setEndOfTrack() {
+    static func setSongs(_ count: Int) {
         ownDeadline = nil
-        ownEndOfTrack = true
-        PremiumDiag.note("eevee sleep timer set: end of track")
+        ownSongs = SongCountdown(count)
+        PremiumDiag.note("eevee sleep timer set: \(count) song(s)")
     }
 
     // "Add 10 minutes": from the running deadline, or from now if the timer was set to end of track.
     static func extend(minutes: Int) {
         let base = max(ownDeadline ?? Date(), Date())
         ownDeadline = base.addingTimeInterval(TimeInterval(minutes * 60))
-        ownEndOfTrack = false
+        ownSongs = nil
     }
 
     static func cancelTimer() {
         ownDeadline = nil
-        ownEndOfTrack = false
+        ownSongs = nil
     }
 
     static func activate() {
@@ -63,7 +65,10 @@ enum SleepFade {
             DispatchQueue.main.asyncAfter(deadline: .now() + 3) { setVolume(saved) }
         }
         DispatchQueue.main.async {
-            let tick = Timer(timeInterval: 1, repeats: true) { _ in step() }
+            let tick = Timer(timeInterval: 1, repeats: true) { _ in
+                step()
+                PlaybackRules.step()
+            }
             tick.tolerance = 0.2
             RunLoop.main.add(tick, forMode: .common)
             timer = tick
@@ -74,7 +79,7 @@ enum SleepFade {
     // Seconds until Spotify pauses, and the window to fade over.
     private static func countdown(_ state: SleepTimerState) -> (left: Double, window: Double)? {
         switch state {
-        case .off:
+        case .off, .songs:
             return nil
         case .at(let date):
             return (date.timeIntervalSinceNow, Double(UserDefaults.extrasOptions.sleepFadeSeconds))
@@ -86,6 +91,9 @@ enum SleepFade {
 
     private static func step() {
         guard SpotifyPlayback.hasPlayer || startVolume != nil else { return }
+        if ownSongs != nil, let song = SpotifyPlayback.info?.trackURI, let timing = SpotifyPlayback.timing {
+            ownSongs?.step(song: song, position: timing.position, duration: timing.duration)
+        }
         let state = self.state
         if state != lastTimer {
             PremiumDiag.note("sleep timer now \(state)")
@@ -95,7 +103,9 @@ enum SleepFade {
 
         // Our own timer pauses by itself. shortcut: 1 s ticks can miss the last moment of a
         // track, so end-of-track stops 1.5 s early; use a player observer if that annoys.
-        if ownDeadline != nil || ownEndOfTrack, let left = countdown(state)?.left, left <= (ownEndOfTrack ? 1.5 : 0) {
+        // With crossfade the next song starts sooner than that; the countdown is at 0 by then.
+        let songsDone = ownSongs?.left == 0
+        if isSet, songsDone || (countdown(state)?.left).map({ $0 <= (ownSongs == nil ? 0 : 1.5) }) == true {
             cancelTimer()
             if !paused {
                 SpotifyPlayback.pause()

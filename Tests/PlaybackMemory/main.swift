@@ -1,0 +1,46 @@
+import Foundation
+
+func check(_ ok: Bool, _ what: String) { if !ok { print("FAIL", what); exit(1) } }
+
+var list = BlockList()
+list.add(BlockedItem(uri: "s1", name: "Song", isArtist: false))
+list.add(BlockedItem(uri: "s1", name: "Song", isArtist: false))
+check(list.items.count == 1, "no duplicates")
+check(list.match(song: "s1", artist: nil, artistName: "") != nil, "blocked song")
+check(list.match(song: "s2", artist: nil, artistName: "") == nil, "other song plays")
+list.remove(list.items[0])
+let drake = BlockedItem(uri: "a1", name: "Drake", isArtist: true)
+list.add(drake)
+check(list.match(song: "s2", artist: "a1", artistName: "Drake, SZA") == drake, "blocked artist")
+check(list.match(song: "s2", artist: "a2", artistName: "SZA, Drake") == nil, "featured artist plays")
+check(list.match(song: "s2", artist: nil, artistName: "drake, SZA") == drake, "falls back to the name")
+check(list.match(song: "s2", artist: nil, artistName: "") == nil, "no artist")
+
+var guardian = SkipGuard()
+check(guardian.decide("s1", blocked: true, at: 0) == .skip, "skips")
+check(guardian.decide("s1", blocked: true, at: 1) == .play, "waits for the skip to land")
+check(guardian.decide("s1", blocked: true, at: 5) == .skip, "tries again")
+check(guardian.decide("ok", blocked: false, at: 6) == .play, "plays the rest")
+for index in 0..<SkipGuard.limit { check(guardian.decide("b\(index)", blocked: true, at: Double(10 + index)) == .skip, "skip \(index)") }
+check(guardian.decide("b", blocked: true, at: 30) == .stop, "gives up when everything is blocked")
+
+var marks = SongBookmarks()
+check(marks.add(102, to: "s") && !marks.add(103, to: "s") && marks.add(40, to: "s"), "adds, but not twice")
+check(marks.of("s") == [40, 102] && marks.of("t").isEmpty, "sorted, per song")
+marks.remove(40, from: "s")
+check(marks.of("s") == [102], "removes")
+
+var countdown = SongCountdown(3)
+countdown.step(song: "a", position: 10, duration: 200)
+countdown.step(song: "b", position: 0, duration: 180)
+check(countdown.left == 3, "a skipped song doesn't count")
+countdown.step(song: "b", position: 179, duration: 180)
+countdown.step(song: "c", position: 0, duration: 200)
+check(countdown.left == 2, "a finished song counts")
+countdown.step(song: "c", position: 190, duration: 200)
+countdown.step(song: "d", position: 2, duration: 200)
+check(countdown.left == 1, "crossfade counts")
+countdown.step(song: "d", position: 199, duration: 200)
+countdown.step(song: "d", position: 0, duration: 200)
+check(countdown.left == 0, "repeating one song counts")
+print("PlaybackMemory OK")

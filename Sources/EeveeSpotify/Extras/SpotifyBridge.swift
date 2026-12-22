@@ -295,6 +295,7 @@ enum SleepTimerState: Equatable {
     case off
     case at(Date)
     case endOfTrack
+    case songs(Int)
 }
 
 enum SpotifyPlayback {

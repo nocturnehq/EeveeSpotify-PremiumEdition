@@ -158,6 +158,8 @@ struct ExtrasSettingsView: View {
                 SettingsToggle(title: "Tab haptics", icon: "hand.point.up.left.fill", color: .gray, isOn: $options.tabHaptics)
             }
 
+            BlockedSection()
+
             Section(footer: Text("The Queue tile on Home opens Spotify's queue, where you can reorder, remove and clear upcoming tracks.")) {
                 Label("Queue", systemImage: "list.bullet")
             }
@@ -185,6 +187,34 @@ struct ExtrasSettingsView: View {
         .onChange(of: options) { newValue in
             UserDefaults.extrasOptions = newValue
             NotificationCenter.default.post(name: .eeveeExtrasChanged, object: nil)
+        }
+    }
+}
+
+// Songs and artists that get skipped, each with its own Unblock button.
+private struct BlockedSection: View {
+    @State private var items = PlaybackRules.blocked.items
+
+    var body: some View {
+        Section(
+            header: Text("Never play again"),
+            footer: Text("Hold the Next button on Home or in the playlist sound sheet to block a song or an artist. Blocked music is skipped wherever it comes up; songs where the artist is only featured still play.")
+        ) {
+            if items.isEmpty {
+                Text("Nothing blocked").foregroundColor(.secondary)
+            }
+            ForEach(items) { item in
+                HStack {
+                    Label(item.name, systemImage: item.isArtist ? "person.crop.circle" : "music.note").lineLimit(1)
+                    Spacer()
+                    Button("Unblock") { PlaybackRules.unblock(item) }
+                        .buttonStyle(BorderlessButtonStyle())
+                        .accessibilityLabel("Unblock \(item.name)")
+                }
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .eeveeBlockedChanged)) { _ in
+            items = PlaybackRules.blocked.items
         }
     }
 }

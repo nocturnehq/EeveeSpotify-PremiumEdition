@@ -1335,6 +1335,7 @@ private final class HeroCard: UIControl {
             .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         context.text = nil
         waveform.seed(info.trackURI ?? info.title)
+        nextButton.menu = PlaybackRules.blockMenu(for: info)
         playButton.set(playing: !info.isPaused)
         bars.set(playing: !info.isPaused)
         if wasEmpty != false { setNeedsLayout() }
@@ -1368,6 +1369,7 @@ private final class HeroCard: UIControl {
         }
         progress.set(CGFloat(timing.position / timing.duration), glide: !info.isPaused)
         waveform.set(progress: CGFloat(timing.position / timing.duration))
+        waveform.set(song: info.trackURI, duration: timing.duration)
         output.refresh()
         elapsed.text = Style.time(timing.position)
         remaining.text = "-" + Style.time(timing.duration - timing.position)
@@ -1441,6 +1443,8 @@ private final class HeroCard: UIControl {
     override func contextMenuInteraction(_ interaction: UIContextMenuInteraction,
                                          configurationForMenuAtLocation location: CGPoint) -> UIContextMenuConfiguration? {
         guard actionsEnabled, let info = current else { return nil }
+        // Holding these does something of their own.
+        guard !([waveform, nextButton] as [UIView]).contains(where: { $0.point(inside: convert(location, to: $0), with: nil) }) else { return nil }
         let pinned = shownPinned ?? false
         return UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] _ in
             var share: [UIMenuElement] = []
@@ -2272,10 +2276,13 @@ private final class BentoHub: UIView {
         switch SleepFade.state {
         case .off:
             ring.set(fraction: 0, text: nil)
-            sleep.setSubtitle("15m · 30m · End")
+            sleep.setSubtitle("15m · 30m · Songs")
         case .endOfTrack:
             ring.set(fraction: 1, text: "End")
-            sleep.setSubtitle("After this track")
+            sleep.setSubtitle("After this song")
+        case .songs(let left):
+            ring.set(fraction: 1, text: "\(left)")
+            sleep.setSubtitle("After \(left) songs")
         case .at(let date):
             let left = max(0, date.timeIntervalSinceNow)
             let minutes = Int(ceil(left / 60))
@@ -2338,15 +2345,90 @@ private final class WaveformView: UIView {
             guard seeks, !oldValue else { return }
             isUserInteractionEnabled = true
             addGestureRecognizer(UITapGestureRecognizer(target: self, action: #selector(seekTapped(_:))))
+            addGestureRecognizer(UILongPressGestureRecognizer(target: self, action: #selector(held(_:))))
+            isAccessibilityElement = true
+            accessibilityLabel = "Song position"
+            accessibilityHint = "Bookmarks are in the actions"
         }
+    }
+
+    // Saved moments of the song, drawn as dots above the bars.
+    private let dots = CAShapeLayer()
+    private var song: String?
+    private var duration: Double = 0
+    private var marks: [Double] = []
+
+    func set(song: String?, duration: Double) {
+        let marks = song.map(PlaybackRules.bookmarks.of) ?? []
+        guard song != self.song || duration != self.duration || marks != self.marks else { return }
+        self.song = song
+        self.duration = duration
+        self.marks = marks
+        setNeedsLayout()
+    }
+
+    private func mark(near point: CGPoint) -> Double? {
+        guard duration > 0 else { return nil }
+        func distance(_ mark: Double) -> CGFloat { abs(CGFloat(mark / duration) * bounds.width - point.x) }
+        return marks.filter { distance($0) < 14 }.min { distance($0) < distance($1) }
+    }
+
+    private func jump(to target: Double) {
+        Haptics.tap()
+        SpotifyPlayback.seek(to: target)
+        set(progress: CGFloat(target))
     }
 
     @objc private func seekTapped(_ tap: UITapGestureRecognizer) {
         guard bounds.width > 0 else { return }
-        let target = tap.location(in: self).x / bounds.width
-        Haptics.tap()
-        SpotifyPlayback.seek(to: Double(target))
-        set(progress: target)
+        let point = tap.location(in: self)
+        jump(to: mark(near: point).map { $0 / duration } ?? Double(point.x / bounds.width))
+    }
+
+    // Hold a dot to delete it; hold anywhere else to save the moment that's playing now.
+    @objc private func held(_ press: UILongPressGestureRecognizer) {
+        guard press.state == .began else { return }
+        if let held = self.mark(near: press.location(in: self)) { delete(held) } else { saveMoment() }
+    }
+
+    private func delete(_ mark: Double) {
+        guard let song else { return }
+        PlaybackRules.bookmarks.remove(mark, from: song)
+        set(song: song, duration: duration)
+        Haptics.firm()
+        SponsorBlockToast.shared.show(message: "Bookmark at \(Style.time(mark)) deleted", actions: [], duration: 2)
+    }
+
+    private func saveMoment() {
+        guard let song, let timing = SpotifyPlayback.timing, SpotifyPlayback.info?.trackURI == song else { return }
+        let added = PlaybackRules.bookmarks.add(timing.position, to: song)
+        set(song: song, duration: timing.duration)
+        if added { Haptics.success() } else { Haptics.soft() }
+        let time = Style.time(timing.position)
+        SponsorBlockToast.shared.show(message: added ? "Saved \(time)" : "\(time) is already saved", actions: [], duration: 2)
+    }
+
+    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
+        get {
+            guard seeks, song != nil, duration > 0 else { return nil }
+            var actions = [UIAccessibilityCustomAction(name: "Save this moment") { [weak self] _ in
+                self?.saveMoment()
+                return true
+            }]
+            for mark in marks {
+                let time = Style.time(mark), target = mark / duration
+                actions.append(UIAccessibilityCustomAction(name: "Jump to \(time)") { [weak self] _ in
+                    self?.jump(to: target)
+                    return true
+                })
+                actions.append(UIAccessibilityCustomAction(name: "Delete bookmark at \(time)") { [weak self] _ in
+                    self?.delete(mark)
+                    return true
+                })
+            }
+            return actions
+        }
+        set { super.accessibilityCustomActions = newValue }
     }
 
     // The bars are thin; accept taps a little above and below them.
@@ -2365,6 +2447,10 @@ private final class WaveformView: UIView {
         played.colors = [UIColor(red: 0.36, green: 0.88, blue: 0.92, alpha: 1), UIColor(red: 0.55, green: 0.6, blue: 1, alpha: 1),
                          UIColor(red: 0.85, green: 0.52, blue: 0.95, alpha: 1), UIColor(red: 1, green: 0.72, blue: 0.45, alpha: 1)].map(\.cgColor)
         layer.addSublayer(played)
+        dots.fillColor = UIColor.white.cgColor
+        dots.strokeColor = UIColor(white: 0, alpha: 0.6).cgColor
+        dots.lineWidth = 1.5
+        layer.addSublayer(dots)
     }
 
     required init?(coder: NSCoder) { fatalError() }
@@ -2407,6 +2493,12 @@ private final class WaveformView: UIView {
         playedMask.path = playedPath.cgPath
         rest.frame = bounds
         rest.path = restPath.cgPath
+        let dotPath = UIBezierPath()
+        for mark in marks where duration > 0 {
+            let x = CGFloat(mark / duration) * bounds.width
+            dotPath.append(UIBezierPath(ovalIn: CGRect(x: x - 3.5, y: -3.5, width: 7, height: 7)))
+        }
+        dots.path = dotPath.cgPath
         CATransaction.commit()
     }
 }
@@ -2785,12 +2877,16 @@ private final class HomeTile: UIControl {
         }
         var items: [UIMenuElement] = [
             set("15 minutes", 15), set("30 minutes", 30), set("45 minutes", 45), set("1 hour", 60),
-            UIAction(title: "End of track", image: UIImage(systemName: "music.note")) { _ in
-                Haptics.success(); SleepFade.setEndOfTrack()
-                toast("Music stops after this track")
+            UIAction(title: "After this song", image: UIImage(systemName: "music.note")) { _ in
+                Haptics.success(); SleepFade.setSongs(1)
+                toast("Music stops after this song")
+            },
+            UIAction(title: "After 3 songs", image: UIImage(systemName: "music.note.list")) { _ in
+                Haptics.success(); SleepFade.setSongs(3)
+                toast("Music stops after 3 songs")
             },
         ]
-        if SleepFade.ownDeadline != nil || SleepFade.ownEndOfTrack {
+        if SleepFade.isSet {
             items.insert(UIAction(title: "Add 10 minutes", image: UIImage(systemName: "plus")) { _ in
                 Haptics.tap(); SleepFade.extend(minutes: 10)
                 toast("10 more minutes")
@@ -3354,6 +3450,12 @@ final class SonicCrateController: UIViewController {
     private let elapsed = UILabel()
     private let remaining = UILabel()
     private let play = PlayButton()
+    private lazy var nextButton: UIButton = self.round("forward.end.fill", "Next") { SpotifyPlayback.next() }
+    private var menuSong: String?
+    private let rememberTitle = UILabel()
+    private let rememberDetail = UILabel()
+    private let remember = UISwitch()
+    private var pageURI: String?
     private let replayedTitle = sectionLabel("Most replayed")
     private let replayedRows = (0..<5).map { _ in CrateSongRow() }
     private let nextTitle = sectionLabel("Up next")
@@ -3506,6 +3608,7 @@ final class SonicCrateController: UIViewController {
             chip.addAction(UIAction { [weak self] _ in
                 Haptics.tap()
                 SoundMode.apply(mode)
+                if let uri = self?.pageURI, PlaybackRules.sound(for: uri) != nil { PlaybackRules.remember(mode, for: uri) }
                 self?.refresh()
                 self?.onChange()
             }, for: .touchUpInside)
@@ -3514,7 +3617,19 @@ final class SonicCrateController: UIViewController {
         }
         let chipRow = row(chips, spacing: 6)
         chipRow.distribution = .fillEqually
-        return card(column([row([caption, modeLabel], spacing: 8), energy, chipRow], spacing: 12))
+        _ = label(rememberTitle, .footnote, 14, .semibold, Style.primary)
+        _ = label(rememberDetail, .caption1, 12, .regular, Style.secondary, lines: 2)
+        remember.onTintColor = Style.green
+        remember.setContentHuggingPriority(.required, for: .horizontal)
+        remember.setContentCompressionResistancePriority(.required, for: .horizontal)
+        remember.addAction(UIAction { [weak self] _ in
+            guard let self, let uri = self.pageURI else { return }
+            Haptics.tap()
+            PlaybackRules.remember(self.remember.isOn ? SoundMode.current : nil, for: uri)
+            self.refresh()
+        }, for: .valueChanged)
+        let rememberRow = row([column([rememberTitle, rememberDetail], spacing: 1), remember], spacing: 12)
+        return card(column([row([caption, modeLabel], spacing: 8), energy, chipRow, rememberRow], spacing: 12))
     }
 
     private func round(_ symbol: String, _ name: String, _ action: @escaping () -> Void) -> UIButton {
@@ -3554,7 +3669,7 @@ final class SonicCrateController: UIViewController {
         let output = OutputPill()
         size(output, 38, 38)
         let controls = row([equalizer, round("backward.end.fill", "Previous") { SpotifyPlayback.previous() }, play,
-                            round("forward.end.fill", "Next") { SpotifyPlayback.next() }, output], spacing: 0)
+                            nextButton, output], spacing: 0)
         controls.distribution = .equalSpacing
 
         let speaker = UIImageView(image: Style.symbol("speaker.wave.2.fill", 12, .semibold))
@@ -3583,13 +3698,28 @@ final class SonicCrateController: UIViewController {
             chip.accessibilityTraits = on ? [.button, .selected] : .button
         }
 
+        if pageURI == nil { pageURI = ListeningLog.uri(ofPageNamed: playlist.title) }
+        let kind = pageURI?.contains(":album:") == true ? "album" : pageURI?.contains(":artist:") == true ? "artist" : "playlist"
+        let saved = pageURI.flatMap(PlaybackRules.sound)
+        rememberTitle.text = "Remember for this \(kind)"
+        rememberDetail.text = pageURI == nil ? "Play it once first, then you can save its sound"
+            : saved.map { "Always starts with \($0.title)" } ?? "Starts with this sound every time"
+        remember.isEnabled = pageURI != nil
+        remember.accessibilityLabel = rememberTitle.text
+        if remember.isOn != (saved != nil) { remember.setOn(saved != nil, animated: false) }
+
         let info = SpotifyPlayback.info
+        if info?.trackURI != menuSong || nextButton.menu == nil {
+            menuSong = info?.trackURI
+            nextButton.menu = PlaybackRules.blockMenu(for: info)
+        }
         song.text = info?.title ?? "Nothing playing"
         artist.text = info?.artist ?? "Play a song to see it here"
         play.set(playing: info.map { !$0.isPaused } ?? false)
         wave.seed(info?.trackURI ?? info?.title ?? "")
         let timing = info == nil ? nil : SpotifyPlayback.timing
         wave.set(progress: timing.map { CGFloat($0.position / $0.duration) } ?? 0)
+        wave.set(song: info?.trackURI, duration: timing?.duration ?? 0)
         elapsed.text = timing.map { Style.time($0.position) } ?? "0:00"
         remaining.text = timing.map { "-" + Style.time($0.duration - $0.position) } ?? "0:00"
         if info?.artworkURL != shownArt {
