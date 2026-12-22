@@ -1,4 +1,6 @@
 #import <UIKit/UIKit.h>
+#import <mach/mach.h>
+#import <malloc/malloc.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import "Tweak.h"
@@ -154,4 +156,43 @@ BOOL EeveePinSetter(id object, SEL setter, id value) {
     if (!pinned) object_setClass(object, subclass);
     ((void (*)(id, SEL, id))objc_msgSend)(object, setter, value);
     return YES;
+}
+
+// MARK: - Live instance lookup
+
+extern uintptr_t objc_debug_isa_class_mask;
+
+typedef struct { uintptr_t cls; size_t size; void *found; } EeveeScan;
+
+static kern_return_t EeveeReadMemory(task_t task, vm_address_t address, vm_size_t size, void **out) {
+    *out = (void *)address;
+    return KERN_SUCCESS;
+}
+
+// Runs with the malloc zone locked: compare only, never allocate or message anything here.
+static void EeveeScanRanges(task_t task, void *context, unsigned type, vm_range_t *ranges, unsigned count) {
+    EeveeScan *scan = context;
+    if (scan->found) return;
+    for (unsigned i = 0; i < count; i++) {
+        if (ranges[i].size < scan->size) continue;
+        uintptr_t isa = *(uintptr_t *)ranges[i].address;
+        if ((isa & objc_debug_isa_class_mask) == scan->cls) { scan->found = (void *)ranges[i].address; return; }
+    }
+}
+
+id EeveeFindInstance(Class cls) {
+    EeveeScan scan = { (uintptr_t)(__bridge void *)cls, class_getInstanceSize(cls), NULL };
+    vm_address_t *zones = NULL;
+    unsigned count = 0;
+    if (malloc_get_all_zones(TASK_NULL, EeveeReadMemory, &zones, &count) != KERN_SUCCESS) return nil;
+    for (unsigned i = 0; i < count && !scan.found; i++) {
+        malloc_zone_t *zone = (malloc_zone_t *)zones[i];
+        if (!zone || !zone->introspect) continue;
+        malloc_introspection_t *introspect = zone->introspect;
+        if (!introspect->enumerator || !introspect->force_lock || !introspect->force_unlock) continue;
+        introspect->force_lock(zone);
+        introspect->enumerator(TASK_NULL, &scan, MALLOC_PTR_IN_USE_RANGE_TYPE, (vm_address_t)zone, EeveeReadMemory, EeveeScanRanges);
+        introspect->force_unlock(zone);
+    }
+    return (__bridge id)scan.found;
 }

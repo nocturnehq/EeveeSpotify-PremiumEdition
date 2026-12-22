@@ -60,6 +60,18 @@ SpotifyNavigator.open("spotify:collection:tracks")
 check(PremiumDiag.notes.last == "navigation: no dispatcher captured", "missing dispatcher is diagnosed")
 check(fellBack == ["spotify:collection:tracks"], "missing dispatcher must fall back instead of doing nothing")
 
+// The player opens from the mini player when it's there, without needing a dispatcher.
+SpotifyNavigator.openPlayer = { true }
+SpotifyNavigator.open("spotify:now-playing")
+check(fellBack.count == 1, "the mini player must handle now playing")
+SpotifyNavigator.openPlayer = { false }
+
+// No hook ever fires on 9.1.94: the lookup has to supply the dispatcher.
+let located = CurrentDispatcher()
+SpotifyNavigator.locate = { located }
+SpotifyNavigator.open("spotify:collection:tracks")
+check(located.opened == ["spotify:collection:tracks"], "a looked-up dispatcher must open the route")
+
 // Reproduce the device failure: this provider result never sends setMainUILoaded.
 let current = CurrentDispatcher()
 SpotifyNavigator.capture(current, via: "Quasar URI service")

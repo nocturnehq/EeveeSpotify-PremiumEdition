@@ -2,12 +2,16 @@ import Foundation
 import ObjectiveC.runtime
 
 enum SpotifyNavigator {
-    private(set) static weak var dispatcher: NSObject?
+    private(set) static var dispatcher: NSObject?
     private static let navigate = NSSelectorFromString("navigateToURI:options:interactionID:")
+    private static var rejected = Set<String>()
     private static var launchActions: [() -> Void] = []
     private(set) static var mainUILoaded = false
     // Set by the UIKit side: opens a route through iOS or tells the user it can't.
     static var fallback: ((String) -> Void)?
+    // Also set by the UIKit side: finds Spotify's live dispatcher / opens the player from the mini player.
+    static var locate: (() -> NSObject?)?
+    static var openPlayer: (() -> Bool)?
 
     // The Quasar navigation service does not use the legacy dispatcher's UI-loaded
     // setter. Observe the object returned by the actual navigation service instead.
@@ -20,7 +24,10 @@ enum SpotifyNavigator {
         guard !name.hasSuffix("NoOpLinkDispatcher"),
               matches(object, NSSelectorFromString("navigateToURI:options:reason:completionHandler:resultHandler:"),
                       returns: "v", arguments: ["@", "q", "@", "@", "@"]) ||
-                matches(object, navigate, returns: "v", arguments: ["@", "q", "@"]) else { return }
+                matches(object, navigate, returns: "v", arguments: ["@", "q", "@"]) else {
+            if rejected.insert(name).inserted { PremiumDiag.note("navigation: \(name) from \(source) not usable") }
+            return
+        }
         guard dispatcher !== object else { return }
         dispatcher = object
         PremiumDiag.note("navigation dispatcher captured via \(source): \(name)")
@@ -54,9 +61,9 @@ enum SpotifyNavigator {
             DispatchQueue.main.async { open(uri) }
             return
         }
+        if uri == "spotify:now-playing", openPlayer?() == true { return }
         let candidates = SpotifyShortcutRoutes.candidates(for: uri)
-        if dispatcher == nil { findDispatcher() }
-        guard let dispatcher else {
+        guard let dispatcher = resolve() else {
             PremiumDiag.note("navigation: no dispatcher captured")
             fallback?(uri)
             return
@@ -78,46 +85,18 @@ enum SpotifyNavigator {
         fallback?(uri)
     }
 
+    // No hook handed us a dispatcher: look the live object up instead (once per launch).
+    private static var searched = false
+    static func resolve() -> NSObject? {
+        guard dispatcher == nil, !searched, let locate else { return dispatcher }
+        searched = true
+        if let found = locate() { capture(found, via: "lookup") }
+        else { PremiumDiag.note("navigation lookup found no dispatcher") }
+        return dispatcher
+    }
+
     // 9.1.94 uses the reason/completion/result form. Older builds used interactionID.
     // Check the ABI before calling either; never send internal routes through iOS.
-    // Last resort when no hook handed us a dispatcher: ask the app's objects that usually hold one.
-    // Read-only property getters, each checked to return an object before it's called.
-    private static var searched = false
-    private static func findDispatcher() {
-        guard !searched else { return }
-        searched = true
-        let names = ["linkDispatcher", "defaultLinkDispatcher", "navigationLinkDispatcher", "uriDispatcher",
-                     "URIDispatcher", "dispatcher", "navigator", "linkDispatcherService", "provideDefaultLinkDispatcher"]
-        var seen = Set<ObjectIdentifier>()
-        var queue: [NSObject] = []
-        if let delegate = sharedApplicationDelegate() { queue.append(delegate) }
-        var probed: [String] = []
-        while !queue.isEmpty, seen.count < 60 {
-            let object = queue.removeFirst()
-            guard seen.insert(ObjectIdentifier(object)).inserted else { continue }
-            probed.append(NSStringFromClass(type(of: object)))
-            for name in names {
-                let selector = NSSelectorFromString(name)
-                guard object.responds(to: selector), let method = class_getInstanceMethod(type(of: object), selector),
-                      method_getNumberOfArguments(method) == 2 else { continue }
-                let raw = method_copyReturnType(method)
-                let isObject = String(cString: raw) == "@"
-                free(raw)
-                guard isObject, let found = object.perform(selector)?.takeUnretainedValue() as? NSObject else { continue }
-                capture(found, via: "search \(NSStringFromClass(type(of: object))).\(name)")
-                if dispatcher != nil { return }
-                queue.append(found)
-            }
-        }
-        PremiumDiag.note("navigation search found nothing in: \(probed.prefix(12).joined(separator: ", "))")
-    }
-
-    private static func sharedApplicationDelegate() -> NSObject? {
-        guard let app = (NSClassFromString("UIApplication") as? NSObject.Type)?
-            .perform(NSSelectorFromString("sharedApplication"))?.takeUnretainedValue() as? NSObject else { return nil }
-        return app.perform(NSSelectorFromString("delegate"))?.takeUnretainedValue() as? NSObject
-    }
-
     static func navigateInApp(_ url: URL, using dispatcher: NSObject) -> Bool {
         let current = NSSelectorFromString("navigateToURI:options:reason:completionHandler:resultHandler:")
         if matches(dispatcher, current, returns: "v", arguments: ["@", "q", "@", "@", "@"]) {

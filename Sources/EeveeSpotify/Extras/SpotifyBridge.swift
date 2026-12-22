@@ -158,7 +158,40 @@ private func tapTab(_ names: [String]) -> Bool {
     return false
 }
 
+// The mini player's own tap handler, which opens the full player.
+private func tapNowPlayingBar() -> Bool {
+    let tap = NSSelectorFromString("didPerformTap")
+    guard let barClass = NSClassFromString("_TtC18NowPlaying_BarImpl27NowPlayingBarViewController") else { return false }
+    var queue = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        .flatMap(\.windows).compactMap(\.rootViewController)
+    while !queue.isEmpty {
+        let controller = queue.removeFirst()
+        if controller.isKind(of: barClass), controller.viewIfLoaded?.window != nil, controller.responds(to: tap) {
+            controller.perform(tap)
+            PremiumDiag.note("navigation: opened the player from the mini player")
+            return true
+        }
+        queue += controller.children
+        if let presented = controller.presentedViewController, presented.presentingViewController === controller { queue.append(presented) }
+    }
+    PremiumDiag.note("navigation: mini player not found")
+    return false
+}
+
+// Spotify keeps one link dispatcher alive for the whole session; find it in memory.
+// If a scan ever takes the app down, later launches skip it.
+private func locateLinkDispatcher() -> NSObject? {
+    let key = "eeveeNavigationScanRunning"
+    guard !UserDefaults.standard.bool(forKey: key), let cls = NSClassFromString(SpotifyLinkCaptureHook.targetName) else { return nil }
+    UserDefaults.standard.set(true, forKey: key)
+    CFPreferencesAppSynchronize(kCFPreferencesCurrentApplication)
+    defer { UserDefaults.standard.set(false, forKey: key) }
+    return EeveeFindInstance(cls) as? NSObject
+}
+
 func activateSpotifyNavigator() {
+    SpotifyNavigator.locate = locateLinkDispatcher
+    SpotifyNavigator.openPlayer = tapNowPlayingBar
     // Public spotify: links also work through iOS, which hands them back to Spotify.
     // Internal routes don't, so say so instead of failing silently.
     SpotifyNavigator.fallback = { uri in
