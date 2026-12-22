@@ -938,10 +938,12 @@ private final class PlayButton: UIControl {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        disc.backgroundColor = .white
+        disc.backgroundColor = UIColor(white: 1, alpha: 0.24)
+        disc.layer.borderWidth = 0.75
+        disc.layer.borderColor = UIColor(white: 1, alpha: 0.3).cgColor
         disc.isUserInteractionEnabled = false
         addSubview(disc)
-        glyph.tintColor = .black
+        glyph.tintColor = .white
         glyph.contentMode = .center
         disc.addSubview(glyph)
         isAccessibilityElement = true
@@ -1092,8 +1094,8 @@ private final class HeroCard: UIControl {
     // Cover on the left; title, artist, a waveform scrubber and transport on the right; up next below.
     static let radius: CGFloat = 24
     private static let pad: CGFloat = 14
-    private static let transportHeight: CGFloat = 40
-    private static let waveHeight: CGFloat = 18
+    private static let transportHeight: CGFloat = 44
+    private static let waveHeight: CGFloat = 26
     private static var titleFont: UIFont { Style.font(.headline, 16, .semibold, max: 19) }
     private static var subtitleFont: UIFont { Style.font(.footnote, 13, .regular, max: 16) }
     // Tall enough for a two-line title, the artist, the waveform row and the transport at any text size.
@@ -1180,8 +1182,8 @@ private final class HeroCard: UIControl {
 
         playButton.addTarget(self, action: #selector(playTapped), for: .touchUpInside)
         content.addSubview(playButton)
-        configure(previousButton, "backward.fill", label: "Previous", action: #selector(previousTapped))
-        configure(nextButton, "forward.fill", label: "Next", action: #selector(nextTapped))
+        configure(previousButton, "backward.end.fill", label: "Previous", action: #selector(previousTapped))
+        configure(nextButton, "forward.end.fill", label: "Next", action: #selector(nextTapped))
 
         pinGlass.isUserInteractionEnabled = false
         pinGlass.backgroundColor = UIColor(white: 1, alpha: 0.1)
@@ -1207,8 +1209,12 @@ private final class HeroCard: UIControl {
     required init?(coder: NSCoder) { fatalError() }
 
     private func configure(_ button: UIButton, _ symbol: String, label: String, action: Selector) {
-        button.setImage(Style.symbol(symbol, 17, .heavy), for: .normal)
+        button.setImage(Style.symbol(symbol, 13, .bold), for: .normal)
         button.tintColor = Style.primary
+        button.backgroundColor = UIColor(white: 1, alpha: 0.12)
+        button.layer.cornerRadius = 17
+        button.layer.borderWidth = 0.75
+        button.layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
         button.accessibilityLabel = label
         button.addTarget(self, action: action, for: .touchUpInside)
         content.addSubview(button)
@@ -1263,11 +1269,11 @@ private final class HeroCard: UIControl {
         // Bottom of the right column: transport row, with the waveform and times just above it.
         let rowHeight = Self.transportHeight
         let rowY = artworkFrame.frame.maxY - rowHeight
-        let play: CGFloat = 40
-        previousButton.frame = CGRect(x: x - 6, y: rowY, width: 36, height: rowHeight)
-        Style.place(playButton, CGRect(x: previousButton.frame.maxX + 2, y: rowY, width: play, height: play))
-        nextButton.frame = CGRect(x: playButton.frame.maxX + 2, y: rowY, width: 36, height: rowHeight)
-        output.frame = CGRect(x: bounds.width - pad - 36, y: rowY + 2, width: 36, height: 36)
+        let round: CGFloat = 34, inset = (rowHeight - round) / 2
+        previousButton.frame = CGRect(x: x, y: rowY + inset, width: round, height: round)
+        Style.place(playButton, CGRect(x: previousButton.frame.maxX + 8, y: rowY, width: rowHeight, height: rowHeight))
+        nextButton.frame = CGRect(x: x + round + 8 + rowHeight + 8, y: rowY + inset, width: round, height: round)
+        output.frame = CGRect(x: bounds.width - pad - round, y: rowY + inset, width: round, height: round)
         // Elapsed, waveform and remaining share one line, clear of the artist above.
         let timeWidth = ceil(("-00:00" as NSString).size(withAttributes: [.font: elapsed.font as Any]).width)
         let waveY = rowY - 6 - Self.waveHeight
@@ -1393,7 +1399,6 @@ private final class HeroCard: UIControl {
         wash.add(fade, forKey: "colors")
         bars.color = color
         progress.color = color
-        waveform.color = color
     }
 
     // MARK: Actions
@@ -1737,6 +1742,13 @@ private func presentEevee<Content: View>(from view: UIView, @ViewBuilder _ conte
 // A glass card: title, subtitle, an optional drawing on top, tap and long-press actions.
 private final class BentoCard: UIControl {
     let glass = makeGlass(radius: 22)
+    private let wash = CAGradientLayer()
+    // Title and subtitle at the top (beside a round glyph), the drawing below; `footer` is kept free under it.
+    var titleFirst = false
+    var footer: CGFloat = 0
+    var tint: UIColor? {
+        didSet { wash.colors = tint.map { [$0.withAlphaComponent(0.34).cgColor, $0.withAlphaComponent(0.08).cgColor] } }
+    }
     let title = UILabel()
     let subtitle = UILabel()
     var accessory: UIView? {
@@ -1753,6 +1765,9 @@ private final class BentoCard: UIControl {
     init(title text: String) {
         super.init(frame: .zero)
         addSubview(glass)
+        wash.startPoint = CGPoint(x: 0, y: 0)
+        wash.endPoint = CGPoint(x: 1, y: 1)
+        glass.contentView.layer.insertSublayer(wash, at: 0)
         title.text = text
         title.textColor = Style.primary
         title.adjustsFontSizeToFitWidth = true
@@ -1787,7 +1802,12 @@ private final class BentoCard: UIControl {
     override func layoutSubviews() {
         super.layoutSubviews()
         glass.frame = bounds
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        wash.frame = bounds
+        CATransaction.commit()
         let pad: CGFloat = 12
+        if titleFirst { return layoutTitleFirst(pad: pad) }
         // A round glyph that doesn't fit above the title (short cards) sits beside it instead of on it.
         let glyphSide: CGFloat = 34
         let textTop = bounds.height - pad - ceil(title.font.lineHeight) - (subtitle.text == nil ? 0 : ceil(subtitle.font.lineHeight) + 1)
@@ -1803,6 +1823,23 @@ private final class BentoCard: UIControl {
             accessory?.frame = CGRect(x: pad, y: textMid - glyphSide / 2, width: glyphSide, height: glyphSide)
         } else {
             accessory?.frame = CGRect(x: pad, y: pad, width: bounds.width - pad * 2, height: max(0, title.frame.minY - pad - 6))
+        }
+    }
+
+    private func layoutTitleFirst(pad: CGFloat) {
+        let glyph = accessory is GlyphHolder
+        let textX = glyph ? pad + 34 + 10 : pad
+        let textWidth = bounds.width - textX - pad
+        let titleHeight = ceil(title.font.lineHeight)
+        let subtitleHeight = subtitle.text == nil ? 0 : ceil(subtitle.sizeThatFits(CGSize(width: textWidth, height: 40)).height)
+        let y = glyph ? max(pad, pad + (34 - titleHeight - subtitleHeight - 1) / 2) : pad
+        title.frame = CGRect(x: textX, y: y, width: textWidth, height: titleHeight)
+        subtitle.frame = CGRect(x: textX, y: title.frame.maxY + 1, width: textWidth, height: subtitleHeight)
+        if glyph {
+            accessory?.frame = CGRect(x: pad, y: pad, width: 34, height: 34)
+        } else {
+            let top = (subtitleHeight > 0 ? subtitle.frame.maxY : title.frame.maxY) + 8
+            accessory?.frame = CGRect(x: pad, y: top, width: bounds.width - pad * 2, height: max(0, bounds.height - pad - footer - top))
         }
     }
 
@@ -1824,6 +1861,7 @@ private final class BentoCard: UIControl {
 // The equalizer's real curve (flat line when it's off).
 private final class EQCurveView: UIView {
     private let line = CAShapeLayer()
+    private let columns = CAShapeLayer()
     private var gains: [Double] = []
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -1831,6 +1869,8 @@ private final class EQCurveView: UIView {
         line.lineWidth = 2.5
         line.lineCap = .round
         line.strokeColor = UIColor(red: 1, green: 0.42, blue: 0.62, alpha: 1).cgColor
+        columns.fillColor = UIColor(red: 1, green: 0.42, blue: 0.62, alpha: 0.28).cgColor
+        layer.addSublayer(columns)
         layer.addSublayer(line)
     }
     required init?(coder: NSCoder) { fatalError() }
@@ -1857,6 +1897,13 @@ private final class EQCurveView: UIView {
         }
         path.addLine(to: points[points.count - 1])
         line.path = path.cgPath
+        columns.frame = bounds
+        let filled = UIBezierPath()
+        for point in points {
+            let x = min(max(0, point.x - 2.5), bounds.width - 5)
+            filled.append(UIBezierPath(roundedRect: CGRect(x: x, y: point.y + 5, width: 5, height: max(0, bounds.height - point.y - 5)), cornerRadius: 2))
+        }
+        columns.path = filled.cgPath
     }
 }
 
@@ -1865,6 +1912,7 @@ private final class RingView: UIView {
     private let track = CAShapeLayer()
     private let arc = CAShapeLayer()
     private let label = UILabel()
+    private let moon = UIImageView(image: Style.symbol("moon.fill", 13, .semibold))
     override init(frame: CGRect) {
         super.init(frame: frame)
         for ring in [track, arc] {
@@ -1880,12 +1928,16 @@ private final class RingView: UIView {
         label.font = UIFont.monospacedDigitSystemFont(ofSize: 13, weight: .bold)
         label.adjustsFontSizeToFitWidth = true
         addSubview(label)
+        moon.tintColor = UIColor(red: 0.72, green: 0.7, blue: 1, alpha: 1)
+        moon.contentMode = .center
+        addSubview(moon)
     }
     required init?(coder: NSCoder) { fatalError() }
     func set(fraction: CGFloat, text: String?) {
         arc.strokeEnd = max(0, min(1, fraction))
         label.text = text
         label.isHidden = text == nil
+        moon.isHidden = text != nil
     }
     override func layoutSubviews() {
         super.layoutSubviews()
@@ -1896,6 +1948,7 @@ private final class RingView: UIView {
         track.path = path
         arc.path = path
         label.frame = rect.insetBy(dx: 6, dy: 6)
+        moon.frame = rect
     }
 }
 
@@ -1905,6 +1958,7 @@ private final class MosaicView: UIView {
     private var urls: [URL] = []
     override init(frame: CGRect) {
         super.init(frame: frame)
+        addSubview(glyphView("clock", tint: UIColor(red: 0.62, green: 0.74, blue: 1, alpha: 1)))
         cells.forEach {
             $0.contentMode = .scaleAspectFill
             $0.clipsToBounds = true
@@ -1999,7 +2053,6 @@ private final class VibeTuner: UIView {
         super.init(frame: frame)
         slider.minimumValue = 0
         slider.maximumValue = 2
-        slider.minimumTrackTintColor = UIColor(red: 0.55, green: 0.62, blue: 1, alpha: 1)
         slider.maximumTrackTintColor = UIColor(white: 1, alpha: 0.18)
         slider.addTarget(self, action: #selector(moved), for: .valueChanged)
         slider.addTarget(self, action: #selector(released), for: [.touchUpInside, .touchUpOutside, .touchCancel])
@@ -2027,8 +2080,11 @@ private final class VibeTuner: UIView {
         for (index, label) in labels.enumerated() {
             label.textColor = index == stop ? Style.primary : Style.tertiary
         }
-        caption.text = mode == .bass ? "Bass boost is on (set from a playlist)"
-            : SpeedPitch.speedAvailable ? "Tunes speed and EQ of what's playing" : "Tunes the equalizer of what's playing"
+        // Cool to warm, like the sound.
+        slider.minimumTrackTintColor = [UIColor(red: 0.42, green: 0.66, blue: 1, alpha: 1),
+                                        UIColor(red: 0.68, green: 0.6, blue: 1, alpha: 1),
+                                        UIColor(red: 1, green: 0.68, blue: 0.36, alpha: 1)][stop ?? 1]
+        caption.text = mode == .bass ? "Bass boost is on" : SpeedPitch.speedAvailable ? "Tunes speed and EQ" : "Tunes the equalizer"
         accessibilityValue = stop.map { labels[$0].text } ?? "Bass boost"
     }
 
@@ -2068,9 +2124,9 @@ private final class BentoHub: UIView {
     private let mosaic = MosaicView()
     private let tuner = VibeTuner()
     private let shuffle = UIButton(type: .system)
-    private let tiktokButton = UIButton(type: .system)
+    private let paste = UILabel()
 
-    private static let tallHeight: CGFloat = 178
+    private static let tallHeight: CGFloat = 234
     private static let rowHeight: CGFloat = 112
     private static let gap: CGFloat = 10
 
@@ -2090,6 +2146,19 @@ private final class BentoHub: UIView {
         super.init(frame: frame)
         [tiktok, speed, liked, equalizer, sleep, offline, recents].forEach(addSubview)
 
+        tiktok.titleFirst = true
+        tiktok.footer = 34 + 8
+        tiktok.tint = UIColor(red: 0.2, green: 0.75, blue: 0.8, alpha: 1)
+        // Looks like a button; the whole card takes the tap.
+        paste.text = "Paste link"
+        paste.textAlignment = .center
+        paste.textColor = Style.primary
+        paste.backgroundColor = UIColor(white: 1, alpha: 0.14)
+        paste.layer.borderWidth = 0.75
+        paste.layer.borderColor = UIColor(white: 1, alpha: 0.18).cgColor
+        paste.layer.cornerRadius = 17
+        paste.clipsToBounds = true
+        tiktok.addSubview(paste)
         tiktok.accessory = SoundBarsView()
         tiktok.setSubtitle("Copy a TikTok or Spotify link, then tap")
         tiktok.onTap = {
@@ -2099,16 +2168,21 @@ private final class BentoHub: UIView {
             TikTokSound.findFromClipboard()
         }
 
+        speed.titleFirst = true
+        speed.tint = UIColor(red: 0.95, green: 0.65, blue: 0.4, alpha: 1)
         speed.accessory = tuner
         tuner.isUserInteractionEnabled = true  // the slider takes its own touches
         speed.isAccessibilityElement = false
         speed.title.textAlignment = .left
 
+        liked.titleFirst = true
+        liked.tint = UIColor(red: 0.6, green: 0.35, blue: 0.95, alpha: 1)
         liked.accessory = glyphView("heart.fill", tint: UIColor(red: 0.7, green: 0.55, blue: 1, alpha: 1))
         liked.setSubtitle("Your saved songs")
         liked.onTap = { SpotifyNavigator.open("spotify:collection:tracks") }
-        // Round icon button: a text pill ran into the card's title and glyph.
-        shuffle.setImage(UIImage(systemName: "shuffle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 13, weight: .bold)), for: .normal)
+        shuffle.setImage(UIImage(systemName: "shuffle", withConfiguration: UIImage.SymbolConfiguration(pointSize: 12, weight: .bold)), for: .normal)
+        shuffle.setTitle(" Shuffle Mood", for: .normal)
+        shuffle.setTitleColor(Style.primary, for: .normal)
         shuffle.tintColor = Style.primary
         shuffle.accessibilityLabel = "Shuffle Mood"
         shuffle.backgroundColor = UIColor(white: 1, alpha: 0.14)
@@ -2117,6 +2191,10 @@ private final class BentoHub: UIView {
         shuffle.addTarget(self, action: #selector(shuffleTapped), for: .touchUpInside)
         liked.addSubview(shuffle)
 
+        equalizer.tint = UIColor(red: 0.95, green: 0.3, blue: 0.5, alpha: 1)
+        sleep.tint = UIColor(red: 0.35, green: 0.32, blue: 0.95, alpha: 1)
+        offline.tint = UIColor(red: 0.55, green: 0.3, blue: 0.85, alpha: 1)
+        recents.tint = UIColor(red: 0.3, green: 0.45, blue: 0.85, alpha: 1)
         equalizer.accessory = curve
         equalizer.onTap = { [weak self] in
             guard let self else { return }
@@ -2132,12 +2210,14 @@ private final class BentoHub: UIView {
 
         recents.accessory = mosaic
         recents.onTap = { SpotifyNavigator.open("spotify:recently-played") }
+        applyFonts()
         refresh(offline: Connectivity.isOffline)
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     func applyFonts() {
+        paste.font = Style.font(.caption1, 12, .semibold, max: 14)
         [tiktok, speed, liked, equalizer, sleep, offline, recents].forEach { $0.applyFonts() }
         tuner.applyFonts()
         shuffle.titleLabel?.font = Style.font(.caption1, 12, .semibold, max: 14)
@@ -2224,9 +2304,9 @@ private final class BentoHub: UIView {
         Style.place(tiktok, CGRect(x: 0, y: 0, width: left, height: Self.tallHeight))
         Style.place(speed, CGRect(x: left + gap, y: 0, width: right, height: half))
         Style.place(liked, CGRect(x: left + gap, y: half + gap, width: right, height: half))
-        // Clears the title below it, which reaches almost to the card's right edge.
-        shuffle.frame = CGRect(x: right - 8 - 28, y: 7, width: 28, height: 28)
-        shuffle.layer.cornerRadius = 14
+        shuffle.frame = CGRect(x: 12, y: half - 12 - 34, width: right - 24, height: 34)
+        shuffle.layer.cornerRadius = 17
+        paste.frame = CGRect(x: 12, y: Self.tallHeight - 12 - 34, width: left - 24, height: 34)
         let y = Self.tallHeight + gap
         let columns = Self.utilityColumns(w)
         let cell = (w - gap * CGFloat(columns - 1)) / CGFloat(columns)
@@ -2241,7 +2321,7 @@ private final class BentoHub: UIView {
 // MARK: - Player parts
 
 // A waveform-style progress bar. Spotify gives no real waveform, so the bar heights are a fixed
-// pattern seeded by the track (the same song always looks the same); played bars take the accent.
+// pattern seeded by the track (the same song always looks the same); played bars run from cyan to amber.
 private final class WaveformView: UIView {
     private let played = CAGradientLayer()
     private let playedMask = CAShapeLayer()
@@ -2249,7 +2329,6 @@ private final class WaveformView: UIView {
     private var heights: [CGFloat] = []
     private var seedKey = ""
     private var fraction: CGFloat = 0
-    var color: UIColor = Style.green { didSet { applyColor() } }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -2259,18 +2338,12 @@ private final class WaveformView: UIView {
         played.startPoint = CGPoint(x: 0, y: 0.5)
         played.endPoint = CGPoint(x: 1, y: 0.5)
         played.mask = playedMask
+        played.colors = [UIColor(red: 0.36, green: 0.88, blue: 0.92, alpha: 1), UIColor(red: 0.55, green: 0.6, blue: 1, alpha: 1),
+                         UIColor(red: 0.85, green: 0.52, blue: 0.95, alpha: 1), UIColor(red: 1, green: 0.72, blue: 0.45, alpha: 1)].map(\.cgColor)
         layer.addSublayer(played)
-        applyColor()
     }
 
     required init?(coder: NSCoder) { fatalError() }
-
-    private func applyColor() {
-        var h: CGFloat = 0, sat: CGFloat = 0, b: CGFloat = 0, a: CGFloat = 0
-        color.getHue(&h, saturation: &sat, brightness: &b, alpha: &a)
-        let shifted = UIColor(hue: (h + 0.12).truncatingRemainder(dividingBy: 1), saturation: sat, brightness: b, alpha: 1)
-        played.colors = [color.cgColor, shifted.cgColor]
-    }
 
     func seed(_ key: String) {
         guard key != seedKey else { return }
@@ -2362,6 +2435,7 @@ private final class UpNextStrip: UIControl {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
+        backgroundColor = UIColor(white: 0, alpha: 0.18)
         divider.backgroundColor = Style.hairline
         divider.isUserInteractionEnabled = false
         addSubview(divider)
