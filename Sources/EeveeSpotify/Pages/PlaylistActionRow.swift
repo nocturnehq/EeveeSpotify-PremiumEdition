@@ -64,11 +64,12 @@ final class PlaylistActionRow: UIView {
         return dot
     }()
     private let addButton = PlaylistActionRow.circle("plus")
-    // Normal / Slowed / Sped up / Bass boost, rebuilt each time it opens so the check is current.
+    // Opens the Sonic Crate; a long press switches the sound straight away.
     private lazy var soundButton: UIButton = {
         let button = PlaylistActionRow.circle("slider.horizontal.3")
         button.accessibilityLabel = "Sound"
-        button.showsMenuAsPrimaryAction = true
+        button.accessibilityHint = "Long-press to switch quickly"
+        button.addAction(UIAction { [weak self] _ in self?.openCrate() }, for: .primaryActionTriggered)
         button.menu = UIMenu(title: "Sound", children: [UIDeferredMenuElement.uncached { [weak self] done in
             done([SoundMode.normal, .slowed, .spedUp, .bass].map { mode in
                 UIAction(title: mode.title, state: mode == SoundMode.current ? .on : .off) { _ in
@@ -181,6 +182,24 @@ final class PlaylistActionRow: UIView {
             compactPlay.toggle()
             sync()
         }
+    }
+
+    private func openCrate() {
+        guard let page = superview else { return }
+        func texts(_ id: String) -> [String] {
+            guard let part = PageLookup.find(id, in: page) else { return [] }
+            return GlassPlaylist.collect(UILabel.self, in: part).compactMap(\.text).filter { !$0.isEmpty }
+        }
+        // The playlist, album or artist name is the page's largest text.
+        let title = GlassPlaylist.collect(UILabel.self, in: page)
+            .filter { !($0.text ?? "").isEmpty }.max { $0.font.pointSize < $1.font.pointSize }?.text
+        let cover = PageLookup.find("Components.Header.UI.ArtworkImage", in: page)?
+            .eeveeFirst(UIImageView.self) { $0.image != nil && $0.bounds.width > 60 }?.image
+        var details: [String] = []
+        for text in texts("Components.PlaylistHeader.collaboratorsButton") + texts("Components.Header.UI.Metadata")
+        where text != title && text.count > 1 && !details.contains(text) { details.append(text) }
+        SonicCrateController.present(CratePlaylist(title: title ?? "Playlist", detail: details.joined(separator: " · "), cover: cover),
+                                     from: self) { [weak self] in self?.sync() }
     }
 
     private static func hasPicture(_ layer: CALayer) -> Bool {

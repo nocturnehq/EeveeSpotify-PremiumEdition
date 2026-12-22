@@ -1,4 +1,5 @@
 import AVKit
+import MediaPlayer
 import Orion
 import SwiftUI
 import UIKit
@@ -3305,6 +3306,331 @@ enum SoundMode: Int, CaseIterable {
     }
 }
 
+// MARK: - Sonic Crate (sheet behind the Sound button on playlists)
+
+struct CratePlaylist {
+    var title: String
+    var detail: String
+    var cover: UIImage?
+}
+
+// The playlist, the sound modes, the current song with its controls, and what plays next. It's a sheet
+// rather than part of the page: anything added to Spotify's playlist header ended up under its buttons.
+@available(iOS 15.0, *)
+final class SonicCrateController: UIViewController {
+    private let playlist: CratePlaylist
+    private let onChange: () -> Void
+    private let stack = UIStackView()
+    private let modeLabel = UILabel()
+    private let energy = WaveformView()
+    private var chips: [UIButton] = []
+    private let art = UIImageView()
+    private let song = UILabel()
+    private let artist = UILabel()
+    private let wave = WaveformView()
+    private let elapsed = UILabel()
+    private let remaining = UILabel()
+    private let play = PlayButton()
+    private let nextTitle = sectionLabel("Up next")
+    private let nextRows = (0..<4).map { _ in CrateSongRow() }
+    private var shownArt: URL?
+    private var timer: Timer?
+
+    static func present(_ playlist: CratePlaylist, from view: UIView, onChange: @escaping () -> Void) {
+        guard let presenter = topViewController(from: view) else { return }
+        let page = SonicCrateController(playlist, onChange: onChange)
+        page.overrideUserInterfaceStyle = .dark
+        if let sheet = page.sheetPresentationController {
+            sheet.detents = [.medium(), .large()]
+            sheet.selectedDetentIdentifier = .large
+            sheet.prefersGrabberVisible = true
+            sheet.preferredCornerRadius = 32
+        }
+        presenter.present(page, animated: true)
+    }
+
+    private init(_ playlist: CratePlaylist, onChange: @escaping () -> Void) {
+        self.playlist = playlist
+        self.onChange = onChange
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(red: 0.07, green: 0.09, blue: 0.1, alpha: 1)
+        let scroll = UIScrollView()
+        scroll.alwaysBounceVertical = true
+        scroll.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(scroll)
+        stack.axis = .vertical
+        stack.spacing = 14
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        scroll.addSubview(stack)
+        NSLayoutConstraint.activate([
+            scroll.topAnchor.constraint(equalTo: view.topAnchor),
+            scroll.bottomAnchor.constraint(equalTo: view.bottomAnchor),
+            scroll.leadingAnchor.constraint(equalTo: view.leadingAnchor),
+            scroll.trailingAnchor.constraint(equalTo: view.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: scroll.contentLayoutGuide.topAnchor, constant: 34),
+            stack.bottomAnchor.constraint(equalTo: scroll.contentLayoutGuide.bottomAnchor, constant: -24),
+            stack.leadingAnchor.constraint(equalTo: scroll.frameLayoutGuide.leadingAnchor, constant: 16),
+            stack.trailingAnchor.constraint(equalTo: scroll.frameLayoutGuide.trailingAnchor, constant: -16),
+        ])
+        [header(), soundCard(), playerCard(), nextTitle].forEach(stack.addArrangedSubview)
+        nextRows.forEach(stack.addArrangedSubview)
+        refresh()
+    }
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        let tick = Timer(timeInterval: 1, repeats: true) { [weak self] _ in self?.refresh() }
+        RunLoop.main.add(tick, forMode: .common)
+        timer = tick
+    }
+
+    override func viewDidDisappear(_ animated: Bool) {
+        super.viewDidDisappear(animated)
+        timer?.invalidate()
+        timer = nil
+    }
+
+    // MARK: Parts
+
+    private func label(_ label: UILabel, _ style: UIFont.TextStyle, _ size: CGFloat, _ weight: UIFont.Weight, _ color: UIColor, lines: Int = 1) -> UILabel {
+        label.font = Style.font(style, size, weight, max: size + 5)
+        label.textColor = color
+        label.numberOfLines = lines
+        return label
+    }
+
+    private func row(_ views: [UIView], spacing: CGFloat) -> UIStackView {
+        let row = UIStackView(arrangedSubviews: views)
+        row.alignment = .center
+        row.spacing = spacing
+        return row
+    }
+
+    private func column(_ views: [UIView], spacing: CGFloat) -> UIStackView {
+        let column = UIStackView(arrangedSubviews: views)
+        column.axis = .vertical
+        column.spacing = spacing
+        return column
+    }
+
+    private func card(_ content: UIView) -> UIView {
+        let card = UIView()
+        card.backgroundColor = UIColor(white: 1, alpha: 0.06)
+        card.layer.cornerRadius = 20
+        card.layer.cornerCurve = .continuous
+        card.layer.borderWidth = 0.75
+        card.layer.borderColor = Style.hairline.cgColor
+        content.translatesAutoresizingMaskIntoConstraints = false
+        card.addSubview(content)
+        NSLayoutConstraint.activate([
+            content.topAnchor.constraint(equalTo: card.topAnchor, constant: 14),
+            content.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -14),
+            content.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 14),
+            content.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -14),
+        ])
+        return card
+    }
+
+    private func size(_ view: UIView, _ width: CGFloat?, _ height: CGFloat) {
+        view.heightAnchor.constraint(equalToConstant: height).isActive = true
+        if let width { view.widthAnchor.constraint(equalToConstant: width).isActive = true }
+    }
+
+    private func picture(_ view: UIImageView, side: CGFloat, radius: CGFloat) {
+        view.contentMode = .scaleAspectFill
+        view.clipsToBounds = true
+        view.backgroundColor = UIColor(white: 1, alpha: 0.08)
+        view.layer.cornerRadius = radius
+        view.layer.cornerCurve = .continuous
+        size(view, side, side)
+    }
+
+    private func header() -> UIView {
+        let cover = UIImageView(image: playlist.cover)
+        picture(cover, side: 92, radius: 14)
+        let title = label(UILabel(), .title2, 24, .bold, Style.primary, lines: 2)
+        title.text = playlist.title
+        let detail = label(UILabel(), .footnote, 13, .regular, Style.secondary, lines: 2)
+        detail.text = playlist.detail
+        detail.isHidden = playlist.detail.isEmpty
+        return row([cover, column([title, detail], spacing: 4)], spacing: 14)
+    }
+
+    private func soundCard() -> UIView {
+        let caption = label(UILabel(), .caption2, 11, .bold, Style.tertiary)
+        caption.text = "SOUND"
+        _ = label(modeLabel, .caption2, 11, .bold, Style.primary)
+        modeLabel.textAlignment = .right
+        energy.seed(playlist.title)
+        size(energy, nil, 54)
+        chips = SoundMode.crateOrder.map { mode in
+            let chip = UIButton(type: .system)
+            chip.setTitle(mode.title, for: .normal)
+            chip.titleLabel?.font = Style.font(.caption1, 12, .semibold, max: 14)
+            chip.titleLabel?.adjustsFontSizeToFitWidth = true
+            chip.titleLabel?.minimumScaleFactor = 0.7
+            chip.layer.cornerRadius = 17
+            chip.addAction(UIAction { [weak self] _ in
+                Haptics.tap()
+                SoundMode.apply(mode)
+                self?.refresh()
+                self?.onChange()
+            }, for: .touchUpInside)
+            size(chip, nil, 34)
+            return chip
+        }
+        let chipRow = row(chips, spacing: 6)
+        chipRow.distribution = .fillEqually
+        return card(column([row([caption, modeLabel], spacing: 8), energy, chipRow], spacing: 12))
+    }
+
+    private func round(_ symbol: String, _ name: String, _ action: @escaping () -> Void) -> UIButton {
+        let button = UIButton(type: .system)
+        button.setImage(Style.symbol(symbol, 14, .bold), for: .normal)
+        button.tintColor = Style.primary
+        button.backgroundColor = UIColor(white: 1, alpha: 0.12)
+        button.layer.cornerRadius = 19
+        button.accessibilityLabel = name
+        button.addAction(UIAction { _ in Haptics.soft(); action() }, for: .touchUpInside)
+        size(button, 38, 38)
+        return button
+    }
+
+    private func playerCard() -> UIView {
+        picture(art, side: 48, radius: 10)
+        _ = label(song, .subheadline, 15, .semibold, Style.primary)
+        _ = label(artist, .footnote, 13, .regular, Style.secondary)
+        for time in [elapsed, remaining] {
+            time.font = Style.font(.caption2, 11, .semibold, monospacedDigits: true, max: 13)
+            time.textColor = Style.tertiary
+            time.setContentHuggingPriority(.required, for: .horizontal)
+            time.setContentCompressionResistancePriority(.required, for: .horizontal)
+        }
+        size(wave, nil, 34)
+        size(play, 48, 48)
+        play.addAction(UIAction { [weak self] _ in
+            Haptics.firm()
+            SpotifyPlayback.togglePause()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.25) { self?.refresh() }
+        }, for: .touchUpInside)
+        let equalizer = round("slider.vertical.3", "Equalizer") { [weak self] in
+            guard let self else { return }
+            presentEevee(from: self.view) { EqualizerSettingsView() }
+        }
+        let output = OutputPill()
+        size(output, 38, 38)
+        let controls = row([equalizer, round("backward.end.fill", "Previous") { SpotifyPlayback.previous() }, play,
+                            round("forward.end.fill", "Next") { SpotifyPlayback.next() }, output], spacing: 0)
+        controls.distribution = .equalSpacing
+
+        let speaker = UIImageView(image: Style.symbol("speaker.wave.2.fill", 12, .semibold))
+        speaker.tintColor = Style.secondary
+        speaker.contentMode = .center
+        size(speaker, 22, 30)
+        let volume = MPVolumeView()
+        volume.showsRouteButton = false
+        volume.tintColor = Style.primary
+        size(volume, nil, 30)
+        return card(column([row([art, column([song, artist], spacing: 2)], spacing: 12),
+                            row([elapsed, wave, remaining], spacing: 8), controls, row([speaker, volume], spacing: 8)], spacing: 14))
+    }
+
+    // MARK: State
+
+    private func refresh() {
+        let mode = SoundMode.current
+        modeLabel.text = mode.title.uppercased()
+        let levels: [SoundMode: CGFloat] = [.slowed: 0.3, .normal: 0.5, .spedUp: 0.8, .bass: 1]
+        energy.set(progress: levels[mode] ?? 0.5)
+        for (chip, item) in zip(chips, SoundMode.crateOrder) {
+            let on = item == mode
+            chip.backgroundColor = on ? .white : UIColor(white: 1, alpha: 0.1)
+            chip.setTitleColor(on ? .black : Style.primary, for: .normal)
+            chip.accessibilityTraits = on ? [.button, .selected] : .button
+        }
+
+        let info = SpotifyPlayback.info
+        song.text = info?.title ?? "Nothing playing"
+        artist.text = info?.artist ?? "Play a song to see it here"
+        play.set(playing: info.map { !$0.isPaused } ?? false)
+        wave.seed(info?.trackURI ?? info?.title ?? "")
+        let timing = info == nil ? nil : SpotifyPlayback.timing
+        wave.set(progress: timing.map { CGFloat($0.position / $0.duration) } ?? 0)
+        elapsed.text = timing.map { Style.time($0.position) } ?? "0:00"
+        remaining.text = timing.map { "-" + Style.time($0.duration - $0.position) } ?? "0:00"
+        if info?.artworkURL != shownArt {
+            shownArt = info?.artworkURL
+            art.image = nil
+            if let url = shownArt {
+                ArtworkCache.load(url) { [weak self] image in
+                    if self?.shownArt == url { self?.art.image = image }
+                }
+            }
+        }
+
+        let queue = info == nil ? [] : SpotifyPlayback.upNext(nextRows.count) ?? []
+        nextTitle.isHidden = queue.isEmpty
+        for (index, row) in nextRows.enumerated() {
+            row.isHidden = index >= queue.count
+            if index < queue.count { row.show(queue[index]) }
+        }
+    }
+}
+
+private extension SoundMode {
+    static let crateOrder: [SoundMode] = [.normal, .slowed, .spedUp, .bass]
+}
+
+private final class CrateSongRow: UIView {
+    private let art = UIImageView()
+    private let title = UILabel()
+    private let artist = UILabel()
+    private var shown: URL?
+
+    override init(frame: CGRect) {
+        super.init(frame: frame)
+        heightAnchor.constraint(equalToConstant: 48).isActive = true
+        art.contentMode = .scaleAspectFill
+        art.clipsToBounds = true
+        art.layer.cornerRadius = 8
+        art.backgroundColor = UIColor(white: 1, alpha: 0.08)
+        title.font = Style.font(.subheadline, 15, .semibold, max: 18)
+        title.textColor = Style.primary
+        artist.font = Style.font(.footnote, 13, .regular, max: 16)
+        artist.textColor = Style.secondary
+        [art, title, artist].forEach(addSubview)
+        isAccessibilityElement = true
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    func show(_ track: (title: String, artist: String, artwork: URL?)) {
+        title.text = track.title
+        artist.text = track.artist
+        accessibilityLabel = "\(track.title), \(track.artist)"
+        guard track.artwork != shown else { return }
+        shown = track.artwork
+        art.image = nil
+        guard let url = track.artwork else { return }
+        ArtworkCache.load(url) { [weak self] image in
+            if self?.shown == url { self?.art.image = image }
+        }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        art.frame = CGRect(x: 0, y: 0, width: 48, height: 48)
+        title.frame = CGRect(x: 60, y: 4, width: bounds.width - 60, height: 21)
+        artist.frame = CGRect(x: 60, y: 25, width: bounds.width - 60, height: 19)
+    }
+}
+
 // MARK: - Page strips (Search: Era & Genre Horizon)
 
 struct EeveeStripsGroup: HookGroup {}
@@ -3472,23 +3798,31 @@ private func openSearch(_ base: String, era: SearchHorizonQueries.Era?) {
 // MARK: Era & Genre Horizon
 
 private final class EraHorizonStrip: StripView, UITextFieldDelegate {
-    private let eraTitle = sectionLabel("Decades")
+    private let eraTitle = sectionLabel("Decades & Era Horizon")
     private let eraCaption = UILabel()
     private let timeline = UIView()
     private let line = UIView()
+    private let timelineGlass = makeGlass(radius: 16)
     private var eraButtons: [UIButton] = []
-    private let genreTitle = sectionLabel("Genre geography")
+    private var eraMarks: [UIImageView] = []
+    private let lyricCaption = UILabel()
+    private let genreTitle = sectionLabel("Genre Geography")
     private let genreScroll = UIScrollView()
     private var genreCards: [UIControl] = []
-    private let soundTitle = sectionLabel("Sound")
+    private let soundTitle = sectionLabel("Instrumental & Sonic Filters")
     private let soundScroll = UIScrollView()
     private var soundChips: [UIButton] = []
-    private let lyricTitle = sectionLabel("Lyric finder")
-    private let lyricGlass = makeGlass(radius: 14)
+    private let lyricTitle = sectionLabel("Quick Lyric Fragment Finder")
+    private let lyricGlass = makeGlass(radius: 16)
     private let lyricField = UITextField()
     private var era: SearchHorizonQueries.Era?
 
-    private static let cardSize = CGSize(width: 132, height: 128)
+    private static let cardSize = CGSize(width: 120, height: 196)
+    private static let timelineHeight: CGFloat = 66
+    private static let lyricHeight: CGFloat = 94
+    private static let lilac = UIColor(red: 0.66, green: 0.55, blue: 1, alpha: 1)
+    private static let amber = UIColor(red: 1, green: 0.72, blue: 0.3, alpha: 1)
+    private static let soundSymbols = ["guitars.fill", "pianokeys", "music.quarternote.3", "pianokeys.inverse", "hifispeaker.fill", "waveform", "music.mic"]
     private static let palettes: [(UIColor, UIColor, String)] = [
         (UIColor(red: 0.85, green: 0.45, blue: 0.30, alpha: 1), UIColor(red: 0.30, green: 0.22, blue: 0.40, alpha: 1), "guitars"),
         (UIColor(red: 0.95, green: 0.35, blue: 0.65, alpha: 1), UIColor(red: 0.25, green: 0.15, blue: 0.55, alpha: 1), "sun.horizon.fill"),
@@ -3500,16 +3834,26 @@ private final class EraHorizonStrip: StripView, UITextFieldDelegate {
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        [eraTitle, eraCaption, timeline, genreTitle, genreScroll, soundTitle, soundScroll, lyricTitle, lyricGlass, lyricField].forEach(addSubview)
+        [eraTitle, eraCaption, timeline, genreTitle, genreScroll, soundTitle, soundScroll, lyricTitle, lyricGlass, lyricCaption, lyricField].forEach(addSubview)
         eraCaption.font = Style.font(.caption1, 12, .regular, max: 14)
         eraCaption.textColor = Style.secondary
-        line.backgroundColor = Style.hairline
+        line.backgroundColor = UIColor(white: 1, alpha: 0.22)
+        timeline.addSubview(timelineGlass)
         timeline.addSubview(line)
+        eraMarks = SearchHorizonQueries.eras.map { era in
+            let mark = UIImageView(image: Style.symbol(era.to == nil ? "star.fill" : "diamond.fill", 13, .bold))
+            mark.contentMode = .center
+            timeline.addSubview(mark)
+            return mark
+        }
         eraButtons = SearchHorizonQueries.eras.enumerated().map { index, era in
             let button = UIButton(type: .system)
             button.tag = index
             button.setTitle(era.title, for: .normal)
-            button.titleLabel?.font = Style.font(.caption1, 12, .semibold, max: 14)
+            button.titleLabel?.font = Style.font(.caption1, 12, .semibold, max: 13)
+            button.titleLabel?.adjustsFontSizeToFitWidth = true
+            button.contentVerticalAlignment = .bottom
+            button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 0, bottom: 11, right: 0)
             button.addTarget(self, action: #selector(eraTapped(_:)), for: .touchUpInside)
             timeline.addSubview(button)
             return button
@@ -3535,12 +3879,25 @@ private final class EraHorizonStrip: StripView, UITextFieldDelegate {
             chip.backgroundColor = UIColor(white: 1, alpha: 0.10)
             chip.layer.borderWidth = 0.75
             chip.layer.borderColor = UIColor(white: 1, alpha: 0.16).cgColor
-            chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 14, bottom: 0, right: 14)
+            chip.contentEdgeInsets = UIEdgeInsets(top: 0, left: 13, bottom: 0, right: 14)
+            if index < Self.soundSymbols.count, let icon = Style.symbol(Self.soundSymbols[index], 11, .semibold) {
+                chip.setImage(icon, for: .normal)
+                chip.setTitle(" " + sound, for: .normal)
+                chip.tintColor = Self.lilac
+                chip.accessibilityLabel = sound
+            }
             chip.addTarget(self, action: #selector(soundTapped(_:)), for: .touchUpInside)
             soundScroll.addSubview(chip)
             return chip
         }
-        lyricField.attributedPlaceholder = NSAttributedString(string: "Type a line you remember…", attributes: [.foregroundColor: Style.tertiary])
+        lyricField.attributedPlaceholder = NSAttributedString(string: "“dancing in the kitchen”", attributes: [.foregroundColor: Style.tertiary])
+        lyricCaption.text = "Remember a lyric? Type a phrase…"
+        lyricCaption.font = Style.font(.caption1, 12, .regular, max: 14)
+        lyricCaption.textColor = Style.secondary
+        lyricField.accessibilityLabel = "Lyric phrase"
+        lyricField.backgroundColor = UIColor(white: 1, alpha: 0.08)
+        lyricField.layer.cornerRadius = 11
+        lyricField.layer.cornerCurve = .continuous
         lyricField.textColor = Style.primary
         lyricField.font = Style.font(.body, 16, .regular, max: 20)
         lyricField.returnKeyType = .search
@@ -3567,41 +3924,96 @@ private final class EraHorizonStrip: StripView, UITextFieldDelegate {
         card.clipsToBounds = true
         card.layer.borderWidth = 0.75
         card.layer.borderColor = UIColor(white: 1, alpha: 0.14).cgColor
-        let art = CAGradientLayer()
-        art.colors = [palette.0.cgColor, palette.1.cgColor]
-        art.startPoint = CGPoint(x: 0, y: 0)
-        art.endPoint = CGPoint(x: 1, y: 1)
-        art.frame = CGRect(origin: .zero, size: Self.cardSize)
-        card.layer.addSublayer(art)
-        let glyph = UIImageView(image: Style.symbol(palette.2, 26, .semibold))
-        glyph.tintColor = UIColor(white: 1, alpha: 0.9)
-        glyph.frame = CGRect(x: 12, y: 12, width: 34, height: 34)
-        glyph.contentMode = .center
+        card.backgroundColor = UIColor(white: 1, alpha: 0.07)
+        let side = Self.cardSize.width - 18
+        let picture = UIImageView(image: Self.genrePicture(palette, side: side))
+        picture.frame = CGRect(x: 9, y: 9, width: side, height: side)
+        picture.layer.cornerRadius = 10
+        picture.layer.cornerCurve = .continuous
+        picture.clipsToBounds = true
         let title = UILabel()
         title.text = genre.title
         title.numberOfLines = 2
-        title.font = Style.font(.footnote, 14, .bold, max: 16)
+        title.font = Style.font(.footnote, 13, .bold, max: 14)
+        title.adjustsFontSizeToFitWidth = true
+        title.minimumScaleFactor = 0.8
         title.textColor = .white
         let tags = UILabel()
         tags.text = genre.tags
-        tags.font = Style.font(.caption2, 11, .regular, max: 13)
-        tags.textColor = UIColor(white: 1, alpha: 0.75)
-        let w = Self.cardSize.width - 24
-        tags.frame = CGRect(x: 12, y: Self.cardSize.height - 12 - 14, width: w, height: 14)
-        let titleHeight = ceil(title.sizeThatFits(CGSize(width: w, height: 60)).height)
-        title.frame = CGRect(x: 12, y: tags.frame.minY - 2 - titleHeight, width: w, height: titleHeight)
-        [glyph, title, tags].forEach { $0.isUserInteractionEnabled = false; card.addSubview($0) }
+        tags.numberOfLines = 2
+        tags.font = Style.font(.caption2, 11, .regular, max: 12)
+        tags.textColor = Style.secondary
+        let w = side - 2
+        let titleHeight = min(ceil(title.font.lineHeight) * 2, ceil(title.sizeThatFits(CGSize(width: w, height: 60)).height))
+        title.frame = CGRect(x: 10, y: picture.frame.maxY + 8, width: w, height: titleHeight)
+        let tagsHeight = min(Self.cardSize.height - title.frame.maxY - 10, ceil(tags.sizeThatFits(CGSize(width: w, height: 60)).height))
+        tags.frame = CGRect(x: 10, y: title.frame.maxY + 2, width: w, height: tagsHeight)
+        [picture, title, tags].forEach { $0.isUserInteractionEnabled = false; card.addSubview($0) }
         card.isAccessibilityElement = true
         card.accessibilityLabel = "\(genre.title), \(genre.tags)"
         card.accessibilityTraits = .button
         return card
     }
 
+    // A small drawn cover per genre: its colours, a glow and a big emblem; the horizon one gets a striped sun over a grid.
+    private static func genrePicture(_ palette: (UIColor, UIColor, String), side: CGFloat) -> UIImage {
+        let size = CGSize(width: side, height: side)
+        return UIGraphicsImageRenderer(size: size).image { renderer in
+            let context = renderer.cgContext
+            let space = CGColorSpaceCreateDeviceRGB()
+            func gradient(_ colors: [UIColor]) -> CGGradient? {
+                CGGradient(colorsSpace: space, colors: colors.map(\.cgColor) as CFArray, locations: nil)
+            }
+            if let fill = gradient([palette.1, palette.0]) {
+                context.drawLinearGradient(fill, start: .zero, end: CGPoint(x: 0, y: side), options: [])
+            }
+            let center = CGPoint(x: side / 2, y: side * 0.46)
+            if let glow = gradient([UIColor(white: 1, alpha: 0.35), UIColor(white: 1, alpha: 0)]) {
+                context.drawRadialGradient(glow, startCenter: center, startRadius: 0, endCenter: center, endRadius: side * 0.55, options: [])
+            }
+            guard palette.2 == "sun.horizon.fill" else {
+                guard let emblem = Style.symbol(palette.2, side * 0.44, .semibold)?.withTintColor(UIColor(white: 1, alpha: 0.92), renderingMode: .alwaysOriginal) else { return }
+                context.setShadow(offset: CGSize(width: 0, height: 3), blur: 8, color: UIColor(white: 0, alpha: 0.4).cgColor)
+                emblem.draw(at: CGPoint(x: (side - emblem.size.width) / 2, y: (side - emblem.size.height) / 2))
+                return
+            }
+            let horizon = side * 0.66, radius = side * 0.3
+            context.saveGState()
+            context.addEllipse(in: CGRect(x: side / 2 - radius, y: horizon - radius * 1.6, width: radius * 2, height: radius * 2))
+            context.clip()
+            if let sun = gradient([UIColor(red: 1, green: 0.85, blue: 0.4, alpha: 1), UIColor(red: 1, green: 0.3, blue: 0.55, alpha: 1)]) {
+                context.drawLinearGradient(sun, start: CGPoint(x: 0, y: horizon - radius * 1.6), end: CGPoint(x: 0, y: horizon), options: .drawsAfterEndLocation)
+            }
+            context.setFillColor(palette.1.cgColor)
+            for stripe in 0..<4 {
+                context.fill(CGRect(x: 0, y: horizon - radius * 0.7 + CGFloat(stripe) * radius * 0.2, width: side, height: 1 + CGFloat(stripe) * 0.6))
+            }
+            context.restoreGState()
+            context.setFillColor(UIColor(red: 0.1, green: 0.05, blue: 0.25, alpha: 1).cgColor)
+            context.fill(CGRect(x: 0, y: horizon, width: side, height: side - horizon))
+            context.setStrokeColor(UIColor(red: 1, green: 0.4, blue: 0.85, alpha: 0.8).cgColor)
+            context.setLineWidth(0.8)
+            for step in -6...6 {
+                context.move(to: CGPoint(x: side / 2 + CGFloat(step) * side * 0.07, y: horizon))
+                context.addLine(to: CGPoint(x: side / 2 + CGFloat(step) * side * 0.24, y: side))
+            }
+            for step in 0..<5 {
+                let y = horizon + (side - horizon) * CGFloat(step * step) / 16
+                context.move(to: CGPoint(x: 0, y: y))
+                context.addLine(to: CGPoint(x: side, y: y))
+            }
+            context.strokePath()
+        }
+    }
+
     private func refreshEra() {
         for (index, button) in eraButtons.enumerated() {
             let selected = era == SearchHorizonQueries.eras[index]
-            button.setTitleColor(selected ? .black : Style.secondary, for: .normal)
-            button.backgroundColor = selected ? Style.primary : UIColor(white: 1, alpha: 0.08)
+            let color = SearchHorizonQueries.eras[index].to == nil ? Self.amber : Self.lilac
+            button.setTitleColor(selected ? Style.primary : color == Self.amber ? Self.amber : Style.secondary, for: .normal)
+            button.backgroundColor = selected ? UIColor(white: 1, alpha: 0.12) : .clear
+            eraMarks[index].tintColor = selected ? .white : color
+            eraMarks[index].transform = selected ? CGAffineTransform(scaleX: 1.35, y: 1.35) : .identity
             button.accessibilityTraits = selected ? [.button, .selected] : .button
         }
         eraCaption.text = era.map { "Genres, sounds and lyrics below search the \($0.title). Tap again to clear." }
@@ -3631,7 +4043,7 @@ private final class EraHorizonStrip: StripView, UITextFieldDelegate {
 
     override func preferredHeight(for width: CGFloat) -> CGFloat {
         let t = titleHeight
-        return 8 + t + 2 + captionHeight + 10 + 34 + 22 + t + 10 + Self.cardSize.height + 22 + t + 10 + 34 + 22 + t + 10 + 44 + 24
+        return 8 + t + 2 + captionHeight + 10 + Self.timelineHeight + 22 + t + 10 + Self.cardSize.height + 22 + t + 10 + 34 + 22 + t + 10 + Self.lyricHeight + 24
     }
 
     override func layoutSubviews() {
@@ -3640,15 +4052,17 @@ private final class EraHorizonStrip: StripView, UITextFieldDelegate {
         var y: CGFloat = 8
         eraTitle.frame = CGRect(x: m, y: y, width: w, height: t); y += t + 2
         eraCaption.frame = CGRect(x: m, y: y, width: w, height: captionHeight); y += captionHeight + 10
-        timeline.frame = CGRect(x: m, y: y, width: w, height: 34)
-        line.frame = CGRect(x: 0, y: 16.5, width: w, height: 1)
-        let gap: CGFloat = 6
-        let pill = (w - gap * CGFloat(eraButtons.count - 1)) / CGFloat(eraButtons.count)
+        timeline.frame = CGRect(x: m, y: y, width: w, height: Self.timelineHeight)
+        timelineGlass.frame = timeline.bounds
+        let slot = (w - 12) / CGFloat(eraButtons.count)
+        line.frame = CGRect(x: 6 + slot / 2, y: 22.5, width: w - 12 - slot, height: 1)
         for (index, button) in eraButtons.enumerated() {
-            button.frame = CGRect(x: CGFloat(index) * (pill + gap), y: 0, width: pill, height: 34)
-            button.layer.cornerRadius = 17
+            button.frame = CGRect(x: 6 + CGFloat(index) * slot + 1, y: 5, width: slot - 2, height: Self.timelineHeight - 10)
+            button.layer.cornerRadius = 12
+            eraMarks[index].bounds = CGRect(x: 0, y: 0, width: 20, height: 20)
+            eraMarks[index].center = CGPoint(x: button.frame.midX, y: 23)
         }
-        y += 34 + 22
+        y += Self.timelineHeight + 22
         genreTitle.frame = CGRect(x: m, y: y, width: w, height: t); y += t + 10
         genreScroll.frame = CGRect(x: 0, y: y, width: bounds.width, height: Self.cardSize.height)
         var x = m
@@ -3670,8 +4084,9 @@ private final class EraHorizonStrip: StripView, UITextFieldDelegate {
         soundScroll.contentSize = CGSize(width: x - 8 + m, height: 34)
         y += 34 + 22
         lyricTitle.frame = CGRect(x: m, y: y, width: w, height: t); y += t + 10
-        lyricGlass.frame = CGRect(x: m, y: y, width: w, height: 44)
-        lyricField.frame = lyricGlass.frame.insetBy(dx: 2, dy: 0)
+        lyricGlass.frame = CGRect(x: m, y: y, width: w, height: Self.lyricHeight)
+        lyricCaption.frame = CGRect(x: m + 14, y: y + 11, width: w - 28, height: captionHeight)
+        lyricField.frame = CGRect(x: m + 12, y: y + Self.lyricHeight - 12 - 42, width: w - 24, height: 42)
     }
 }
 
