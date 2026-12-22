@@ -2920,6 +2920,8 @@ private final class RecentCard: UIControl {
         title.textColor = Style.primary
         kind.text = "\(entry.kind) · \(HomeMoment.ago(entry.lastPlayed))"
         kind.textColor = Style.tertiary
+        kind.adjustsFontSizeToFitWidth = true
+        kind.minimumScaleFactor = 0.75
         [title, kind].forEach {
             $0.isUserInteractionEnabled = false
             addSubview($0)

@@ -128,10 +128,7 @@ extension GlassPlaylist {
                 continue
             }
             let labels = collect(UILabel.self, in: row)
-            var box = CGRect.null
-            for leaf in labels as [UIView] + collect(UIControl.self, in: row) as [UIView] where !leaf.isHidden && leaf.alpha > 0 {
-                box = box.union(leaf.convert(leaf.bounds, to: row))
-            }
+            let box = visibleBox(in: row)
             if box.isNull || box.width > row.bounds.width * 0.8 || box.minX < 0 || box.maxX > row.bounds.width + 1 {
                 if !row.transform.isIdentity { row.transform = .identity }
                 labels.forEach(centerText)
@@ -139,6 +136,30 @@ extension GlassPlaylist {
             }
             center(row, box: box, in: block)
         }
+    }
+
+    // What can be seen in a row: text, icons and avatars. Spotify's owner button is much wider than
+    // its avatar and name, so measuring the button itself put them left of centre.
+    private static func visibleBox(in row: UIView) -> CGRect {
+        var box = CGRect.null
+        var queue = row.subviews
+        while !queue.isEmpty {
+            let view = queue.removeFirst()
+            guard !view.isHidden, view.alpha > 0.01, view.bounds.width > 0 else { continue }
+            let size = view.bounds.size
+            if let label = view as? UILabel {
+                guard !(label.text ?? "").isEmpty else { continue }
+                let width = min(size.width, ceil(label.intrinsicContentSize.width))
+                let x = label.textAlignment == .center ? (size.width - width) / 2 : 0
+                box = box.union(label.convert(CGRect(x: x, y: 0, width: width, height: size.height), to: row))
+            } else if (view as? UIImageView)?.image != nil
+                        || (view.layer.cornerRadius > 0 && abs(size.width - size.height) < 1 && size.width <= 44) {
+                box = box.union(view.convert(view.bounds, to: row))
+            } else {
+                queue += view.subviews
+            }
+        }
+        return box
     }
 
     private static func inToolbar(_ view: UIView, _ header: UIView) -> Bool {
@@ -243,6 +264,7 @@ extension GlassPlaylist {
         row.add = add
         row.share = share
         row.explore = explore
+        row.setNeedsLayout()  // the preview's picture can arrive after the row was laid out
         row.followControl = follow
         row.anchor = add ?? shuffle
         row.playHolder = holder(of: play)

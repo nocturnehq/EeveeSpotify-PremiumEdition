@@ -1,3 +1,4 @@
+import AVFoundation
 import EeveeSpotifyC
 import UIKit
 
@@ -151,7 +152,8 @@ final class PlaylistActionRow: UIView {
         let side: CGFloat = 48, gap: CGFloat = 10, margin: CGFloat = 16
         let y = (bounds.height - side) / 2
         var left = margin
-        if let explore, explore.window != nil, explore.bounds.width > 0 {
+        // Spotify keeps an empty slot for the preview when it has no picture (Offline mode).
+        if let explore, explore.window != nil, explore.bounds.width > 0, Self.hasPicture(explore.layer) {
             left = explore.convert(explore.bounds, to: self).maxX + 8
         }
         let trailing = [addButton, shareButton, followButton].filter { !$0.isHidden }.map { button in
@@ -179,6 +181,11 @@ final class PlaylistActionRow: UIView {
             compactPlay.toggle()
             sync()
         }
+    }
+
+    private static func hasPicture(_ layer: CALayer) -> Bool {
+        guard !layer.isHidden, layer.opacity > 0.01 else { return false }
+        return layer.contents != nil || layer is AVPlayerLayer || layer.sublayers?.contains(where: hasPicture) == true
     }
 
     private func forward(_ source: UIView?, _ name: String) {
