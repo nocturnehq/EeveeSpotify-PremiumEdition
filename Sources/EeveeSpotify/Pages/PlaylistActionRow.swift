@@ -157,7 +157,8 @@ final class PlaylistActionRow: UIView {
         if let explore, explore.window != nil, explore.bounds.width > 0, Self.hasPicture(explore.layer) {
             left = explore.convert(explore.bounds, to: self).maxX + 8
         }
-        let trailing = [addButton, shareButton, followButton].filter { !$0.isHidden }.map { button in
+        let buttons: [UIButton] = [addButton, shareButton, followButton]
+        let trailing = buttons.filter { !$0.isHidden }.map { button -> (UIButton, CGFloat) in
             (button, button === followButton ? max(side, button.intrinsicContentSize.width) : side)
         }
         let playMax = bounds.width - margin - trailing.reduce(0) { $0 + $1.1 + gap }

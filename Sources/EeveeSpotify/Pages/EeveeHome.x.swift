@@ -1,4 +1,5 @@
 import AVKit
+import EeveeSpotifyC
 import MediaPlayer
 import Orion
 import SwiftUI
